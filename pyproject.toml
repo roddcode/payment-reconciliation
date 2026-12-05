@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "payment-reconciliation"
+version = "0.1.0"
+description = "Deterministic, evidence-first payment notification ingestion and financial reconciliation."
+# `readme` is intentionally absent until the README slice lands; declaring a
+# missing README would break builds.
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["reconciliation", "payments", "notifications", "sqlite", "fastapi"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+  # Pinned: the audited math-only matching implementation (Apache-2.0).
+  "tieout==0.1.0",
+  "fastapi>=0.115,<1",
+  "pydantic>=2.9,<3",
+  "rich>=13.9,<15",
+  "typer>=0.12.3,<1",
+]
+
+[dependency-groups]
+dev = [
+  "hypothesis>=6.112,<7",
+  "mypy>=1.13,<2",
+  "pytest>=8.3,<9",
+  "ruff>=0.7,<1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/payment_reconciliation"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-ra --strict-config --strict-markers"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["DTZ", "E", "F", "W"]

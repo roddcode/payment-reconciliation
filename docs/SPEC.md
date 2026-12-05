@@ -1,0 +1,902 @@
+# Payment Reconciliation — public specification (v0.1)
+
+A payment notification is not a payment. This project ingests wallet payment
+notifications, corroborates them against an independent financial statement, and
+reports one of four explicit reconciliation outcomes, deterministically and
+without any LLM in the runtime. `docs/SPEC.md` is the public contract: it locks
+the identifiers, the SQLite schema, the ingestion and idempotency semantics, the
+webhook transport, and the reconciliation boundary, so the software can be
+understood, run, verified, and maintained without any other document.
+
+This document is normative for v0.1. The repository currently contains only the
+scaffold listed in [§12](#12-delivery-plan): packaging, the pinned dependency,
+CI, and the attribution files. The modules described below are not implemented
+yet, and this document makes no claim about any branch or release state.
+
+## Quick path
+
+```bash
+uv sync --locked --python 3.12
+uv run python -c "import tieout; assert tieout.__version__ == '0.1.0'"
+uv run ruff check .
+uv run mypy src tests
+uv run pytest
+```
+
+`tieout==0.1.0` is installed as an exact pin; those five commands are also the
+CI gates (`.github/workflows/ci.yml`). Part of this document is executable: the
+wire example is parsed as JSON, the normative cohorts are parsed from their
+table, and the schema block is applied to a throwaway SQLite database (see
+[§13](#13-verification-and-attribution)).
+
+## 1. Scope
+
+| Area | v0.1 decision |
+| --- | --- |
+| Language | Python 3.12+, `uv` with a committed `uv.lock` |
+| Runtime | `sqlite3` with direct SQL (no ORM), FastAPI, Pydantic v2, Typer + Rich |
+| Dashboard | Server-rendered HTML/CSS/JS served by FastAPI (no Node/React build) |
+| Matching | `tieout==0.1.0` (Apache-2.0) as a pinned math-only library behind an internal adapter |
+| LLMs in runtime | none; inference count is reported as `0` and inference cost as `$0.00` |
+| Storage | one local SQLite database, WAL mode |
+| Identity | five distinct identifiers (see [§2](#2-identities)) |
+
+Not in scope: custom Android/iOS apps, LLM or fuzzy-matching calls, ORMs,
+multi-tenant SaaS, user auth, ERP/SUNAT invoicing, MCP, multi-agent
+orchestration, a delete/retention feature, and a mandatory Docker Compose stack
+(a single optional `Dockerfile` is allowed).
+
+## 2. Identities
+
+Five identifiers never collapse into one another. `delivery_id`,
+`source_event_id`, `observation_id`, `transaction_id` and `obligation_id` are
+separate values, and no channel derives one from another at read time.
+
+| Identifier | Scope | Derivation | Uniqueness |
+| --- | --- | --- | --- |
+| `delivery_id` | one logical delivery of one source event, stable across retries | `"dlv_" + sha256(delivery_preimage)[:32]` (formula below) | primary key of `deliveries`; `UNIQUE (transport_scope, source_event_id)` |
+| `source_event_id` | the event as observed on the device | the collector's original opaque `event_id`, `1..128` chars of `[A-Za-z0-9_.:-]`, stored unchanged | `UNIQUE (transport_scope, source_event_id)` |
+| `observation_id` | one persisted parsed observation | `"obs_" + sha256(utf8(delivery_id))[:32]` | primary key of `observations`; `observations.delivery_id` is `UNIQUE` |
+| `transaction_id` | one financial movement from one statement row | `"txn_" + sha256("<statement_id>:<row_number>")[:32]` | primary key of `transactions`; `UNIQUE (statement_id, row_number)` |
+| `obligation_id` | optional commercial sale/invoice, an independent dimension | supplied by the caller, opaque, `1..64` chars | primary key of `obligations` |
+
+The delivery identity is derived **exactly once**, by this one formula, so the
+wire contract, the adapter, and the database can never disagree:
+
+```text
+device_digest     = sha256(utf8(device_id)).hexdigest()                # 64 lowercase hex
+transport_scope   = "android-message487/" + device_digest[:16]
+delivery_preimage = utf8("v1" + 0x1F + device_digest + 0x1F + source_event_id)
+delivery_id       = "dlv_" + sha256(delivery_preimage).hexdigest()[:32]
+```
+
+The tuple encoding is canonical and unambiguous: the separator `0x1F` cannot
+occur inside a lowercase hex digest or inside the `source_event_id` charset, and
+each field is either fixed-length or character-restricted. The `v1` tag prevents
+a collision with any future scheme. The raw `device_id` never enters a stored
+value.
+
+Three notions stay distinct:
+
+| Notion | Origin | Persisted |
+| --- | --- | --- |
+| transport scope | derived from us: collector namespace plus device digest prefix | yes, `deliveries.transport_scope` |
+| provider namespace | wire `source` (a provider package name) and `source_name` (an untrusted label), resolved by a parser | only the parser-derived `provider` value and `parser_version` |
+| source event identity | wire `event_id`, opaque and device-scoped | yes, `deliveries.source_event_id`, unchanged |
+
+`observations` stores no copy of the scope or the event identity:
+`observations.delivery_id` is the single link and it is `UNIQUE`, so an
+observation whose identity disagreed with its delivery is unrepresentable rather
+than merely discouraged.
+
+Two different devices may legitimately reuse the same `source_event_id`; the
+pair `(transport_scope, source_event_id)` is what must be unique. Events with
+different `source_event_id` values are always separate deliveries, even when
+their text, amount, device and timestamp are identical.
+
+`observation_id` is derived rather than random so that a retried delivery, a
+replay, and a concurrent duplicate all resolve to the same row.
+
+## 3. Evidence model
+
+Three concerns are kept apart, and the pipeline is never linear
+"notification → confirmed payment":
+
+| Layer | Question it answers | Required in v0.1 |
+| --- | --- | --- |
+| Notification observation | What did a wallet report on a device? | yes |
+| Financial corroboration | Does an independent statement/CSV show the money? | yes |
+| Commercial obligation | Does a sale/invoice explain the movement? | optional, independent |
+
+A parsed notification never becomes a confirmed financial transaction on its
+own. Corroboration requires an independently imported statement row. Commercial
+links are an independent dimension: an obligation may explain why money moved,
+but it never corroborates funds and never changes a financial outcome.
+
+## 4. Money and time
+
+| Rule | Decision |
+| --- | --- |
+| Parsing | `Decimal` at every parser/API boundary; `float` never touches money |
+| Core representation | `amount_minor: int` together with `currency: str` (ISO 4217, uppercase) |
+| Amount storage | the database stores a real integer: SQLite `typeof(amount_minor) = 'integer'` and `amount_minor > 0` are both enforced |
+| Amount range | strictly positive; zero, negative, fractional, and more than two decimal places are rejected |
+| Matching key | amounts and currencies compare exactly; a different currency is never a candidate, and currency difference alone is never a contradiction (only a shared reference carrying an incompatible amount or currency is) |
+| References | a reference is hashed only after normalization; missing, empty, and whitespace-only references from **both** channels are stored as `NULL`, never as the hash of an empty string |
+| Timestamps stored | `source_timestamp`, `observed_at`, `received_at`, all UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SS[.ffffff]Z`) |
+| Calendar dates stored | `booked_on` (statement row) and `observed_on` (observation), both `YYYY-MM-DD`, never derived from a converted instant |
+| Missing timestamps | stored as `NULL`; never fabricated, inferred, or back-filled |
+| Time's role in matching | narrows candidate cohorts only; never resolves ambiguity and never creates a contradiction |
+
+Definitions:
+
+- `source_timestamp` — the time the provider declares for the payment. Absent on
+  transports that only report a device/collector clock.
+- `observed_at` — the instant we store for an observation, taken from the
+  collector's clock. For the Android transport this is the collector's
+  `occurred_at`, which is a collector wall clock, **not** a provider timestamp.
+- `observed_on` — the observation's **local calendar date**: the date component
+  of the collector's wall-clock value exactly as reported, captured at ingestion
+  before any UTC normalization. Late-evening local payments therefore keep their
+  local date.
+- `received_at` — the time our server accepted the delivery, from our own clock.
+
+Calendar dates and instants are kept apart:
+
+- `booked_on` is the statement's own calendar date (`YYYY-MM-DD`). It is never
+  re-derived by converting an instant.
+- The optional statement `timestamp` column is a real instant stored as
+  `transactions.source_timestamp` (UTC). It is used only when the statement
+  actually provides it.
+
+Both sides reach `tieout.Record` as explicit real dates: `booked_on` for a
+statement row and `observed_on` for an observation. A `datetime` is rejected
+before the library call; instants stay app-owned and are used only for
+narrowing.
+
+Candidate narrowing therefore has two modes, and both only narrow:
+
+| Mode | Condition | Effect |
+| --- | --- | --- |
+| Intraday | both `observed_at` and the statement row's `source_timestamp` exist | keep candidates whose instants are within the configured window (default 15 minutes) |
+| Date-only fallback | the statement row has no `source_timestamp` | keep candidates whose `booked_on` equals `observed_on` |
+
+Neither mode is evidence: a candidate that survives narrowing is still only a
+candidate, and closeness in time never upgrades it (see
+[§8.1](#81-locked-matching-rules)).
+
+## 5. Webhook contract
+
+Planned endpoint: `POST /webhooks/android-message487` (ingestion slice). This
+contract is locked before the code exists, and the [AM487 transport
+path](#10-androidmessage487-transport-path) documents the collector side.
+
+### 5.1 Authentication and limits
+
+| Concern | Decision |
+| --- | --- |
+| Auth | `Authorization: Bearer <token>`; the token comes from the `PAYRECON_WEBHOOK_TOKEN` environment variable |
+| Comparison | constant-time (`hmac.compare_digest`); missing or mismatched credentials get `401` with an empty body |
+| Fail closed | if `PAYRECON_WEBHOOK_TOKEN` is unset or empty, the app refuses to start instead of accepting unauthenticated writes |
+| Documented meaning | bearer auth proves an **authorized sender**, never settled funds |
+| Body limit | 64 KiB (65536 bytes) of request body; larger requests get `413` |
+| Required keys | `schema_version`, `event_id`, `device_id`, `device_code`, `message_type`, `occurred_at`, `source`, `source_name`, `text` |
+| Optional keys | `title`, `sender`, `channel_id`; each may be absent or `null` |
+| Unknown keys | rejected as an envelope error, reported through a fixed error identifier (never the submitted key name) |
+
+### 5.2 Responses
+
+| Status | When | Body | Telemetry |
+| --- | --- | --- | --- |
+| `202` | a new delivery identity was persisted: a parsed observation, or a recorded ingestion exception (unknown provider format / unusable content) | `{"status": "accepted", "event_id": "<source_event_id>"}` | `accepted_count` |
+| `200` | replay: existing `delivery_id`, identical canonical payload hash | same accepted body as `202` | `replay_count` |
+| `409` | existing `delivery_id`, different canonical payload hash | `{"status": "conflict", "delivery_id": "<delivery_id>"}` | `conflict_count` plus one recorded exception |
+| `400` | body is not parseable JSON or not a JSON object | `{"status": "rejected", "reason": "invalid_json"}` | none |
+| `401` | missing/invalid bearer token | empty | none |
+| `413` | body exceeds the limit | empty | none |
+| `422` | well-formed JSON that fails envelope validation | `{"status": "rejected", "reason": "invalid_envelope", "errors": ["<fixed identifiers>"]}` | none |
+
+The `422` error vocabulary is closed and carries no request data:
+
+| Identifier | Meaning |
+| --- | --- |
+| `missing_key` | a required key is absent |
+| `unknown_key` | a key outside the documented set is present |
+| `value_type` | a value has the wrong JSON type (including `schema_version` sent as a string or boolean) |
+| `value_range` | a string or numeric value violates its documented bounds (including empty `text`) |
+| `timestamp_format` | `occurred_at` is not a UTC ISO-8601 instant |
+
+Field names are attacker-controlled input, so they are never echoed: the
+response lists identifiers only, never a submitted key name, value, notification
+text, Pydantic `input`/`ctx` structure, or FastAPI default validation payload.
+`409` echoes only the bounded logical `delivery_id`.
+
+A retried delivery is acknowledged with the *same* accepted shape, so the
+collector stops retrying. `409` is terminal for the collector and is still
+recorded: the same logical event identity carried different content, which is a
+contradiction to surface in the CLI and dashboard, not to merge, and not to drop.
+Every `400`, `401`, `413`, and `422` writes nothing: no row, no exception, and no
+counter. A replay moves telemetry only. Telemetry is defined in
+[§7.3](#73-webhook-bookkeeping).
+
+### 5.3 Canonical payload hash
+
+The idempotency key is the SHA-256 of the canonical JSON of the validated
+payload: keys sorted, separators `(",", ":")`, UTF-8, no NaN/Infinity, and the
+nine required keys plus all three optional keys present. An absent optional key
+canonicalizes to `null`, so a collector that omits a nullable field and one that
+sends it as `null` produce the same hash. Hash equality therefore survives
+re-serialization by the client, and payload byte order is irrelevant. The raw
+body is never stored.
+
+### 5.4 Payload fields
+
+| Field | Wire type | Presence | Handling |
+| --- | --- | --- | --- |
+| `schema_version` | JSON integer | required | the type is an envelope check; the value must be the integer `1`, `"1"`, `1.0`, and `true` are envelope rejections, and a different integer is a persisted semantic rejection |
+| `event_id` | string, `1..128` of `[A-Za-z0-9_.:-]` | required | becomes `source_event_id`, unchanged |
+| `device_id` | string, `1..128` | required | only ever stored as a digest inside the delivery identity and transport scope |
+| `device_code` | string, `1..128` | required | never persisted, never logged |
+| `message_type` | string, `1..32` | required | semantics tier checks it denotes a notification |
+| `occurred_at` | UTC ISO-8601 string | required | stored as `observed_at`, with its reported date component kept as `observed_on` |
+| `source` | string, `1..128` | required | provider package name; input to provider resolution only, never persisted |
+| `source_name` | string, `1..64` | required | untrusted label; input to provider resolution only, never persisted |
+| `text` | string, `1..2048` | required | parsed in memory, never persisted, never logged; empty text is an envelope rejection |
+| `title` | string or `null` | optional | parsed in memory, never persisted, never logged |
+| `sender` | string or `null` | optional | parsed in memory, never persisted, never logged |
+| `channel_id` | string or `null` | optional | parsed in memory, never persisted, never logged |
+
+Validation happens in two tiers, so a rejection is never ambiguous:
+
+| Tier | Checks | Result |
+| --- | --- | --- |
+| Envelope (wire shape) | JSON object; no unknown keys; the nine required keys present; declared types and bounds honoured, including non-empty `text`; `occurred_at` parses as a UTC instant | `422`, nothing persisted, no counter moves |
+| Semantics (content) | `schema_version` value is `1`, `message_type` denotes a notification, `source`/`source_name` resolve to a known parser family, `text` matches a known parser version | authenticated delivery persisted with a `CONTRADICTORY` ingestion exception (`MALFORMED_PAYLOAD` / `UNKNOWN_PROVIDER_FORMAT`), acknowledged `202` |
+
+Both tiers are strict: the payload model has no free-form extension point, and
+an unknown provider is never coerced into a guess.
+
+### 5.5 Privacy
+
+| Data | Handling |
+| --- | --- |
+| `Authorization` header, token, `device_code` | never logged, never persisted |
+| notification `text`, `title`, `sender`, `channel_id` | parsed in memory, never persisted, never logged |
+| `device_id` | persisted only as a digest inside the delivery identity and transport scope; never in clear text |
+| wire `source`, `source_name` | not persisted; only the parser-derived `provider` and `parser_version` are stored |
+| payment reference / operation number | persisted only as `reference_sha256`, never in clear text |
+| request body | never persisted; only the canonical hash and field length counts are kept |
+| rejected requests | nothing persisted; `422` reports fixed identifiers only |
+| conflict exception | reason code, `delivery_id`, and a deterministic identifier; no payload echo, no body, no content |
+| fixtures | synthetic or anonymized only |
+| logs | redacted by allowlist: identifiers, status codes, counters, and reason codes only |
+
+## 6. CSV statement import contract
+
+Financial corroboration is mandatory in v0.1, so the importer is a local
+operation with a deterministic result.
+
+| Rule | Decision |
+| --- | --- |
+| Encoding | UTF-8, optional BOM; anything else is rejected |
+| Header | required columns `date`, `amount`, `currency`; optional `provider`, `reference`, `timestamp` (case-insensitive); unknown columns are ignored |
+| `date` | `YYYY-MM-DD` statement calendar date, stored as `booked_on`; never derived from an instant |
+| `amount` | decimal string, `Decimal`-parsed, strictly positive with at most two decimal places, converted exactly to `amount_minor` |
+| `currency` | ISO 4217 uppercase; v0.1 supports `PEN` and rejects other codes as unsupported rather than guessing |
+| `provider` | optional parser namespace (`yape` / `plin`), stored on the statement; the only source of statement-side reference scope. Missing means **unknown scope** |
+| `reference` | optional opaque token; after trimming and collapsing whitespace an empty value is `NULL`, never the hash of an empty string; otherwise normalized uppercase and stored as `reference_sha256` only |
+| `timestamp` | optional real statement instant, UTC ISO-8601, stored as `transactions.source_timestamp`; when present it enables intraday narrowing |
+| Statement identity | `statement_id = "stmt_" + sha256(exact file bytes)[:32]`, with the full digest in `content_sha256 UNIQUE` |
+| Row identity | `row_number` = 1-based data row index after the header; `transaction_id` derives from `(statement_id, row_number)` |
+| Re-import of identical bytes | no-op: the existing `statement_id` is returned, zero rows are inserted, existing `transaction_id`s are unchanged |
+| Identical rows inside one file | **two** transactions; row content is never deduplicated |
+| Identical rows in a different file | **two** transactions under two statements; also never deduplicated |
+| Any bad row | the whole file is rejected and nothing is inserted (all-or-nothing) |
+
+Statement-side reference scope is inherited by its rows: a transaction's
+reference scope is its statement's `provider`, and a statement with no
+`provider` gives its rows unknown scope. Reference equality is inadmissible in
+that case (`SCOPE_UNKNOWN` in [§8.2](#82-outcome-semantics)), so an unknown
+scope can never produce a reference-based match.
+
+Consequence to be honest about: a statement exported twice with different bytes
+(different ordering, separators, or extra whitespace) imports twice. Idempotency
+is per exact file plus the natural key `(statement_id, row_number)`, not per row
+content, because content deduplication would silently drop legitimate identical
+payments.
+
+## 7. SQLite schema
+
+One database file. Every connection applies:
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+PRAGMA synchronous = NORMAL;
+```
+
+`foreign_keys` is off by default in SQLite, so it is set on every connection,
+not once. Timestamps are UTC ISO-8601 `TEXT`, calendar dates are `YYYY-MM-DD`
+`TEXT`, money is an actual `INTEGER` in minor units (enforced with `typeof`, not
+affinity alone), digests are 64 lowercase hex characters with no embedded NUL,
+and currency is uppercase `TEXT`.
+
+SQLite's `length()` and `GLOB` stop at the first NUL byte, so a 64-character hex
+prefix followed by `char(0)` and arbitrary text would satisfy a length-and-charset
+check alone. Every digest column therefore repeats
+`instr(<column>, char(0)) = 0` next to its length and charset checks.
+
+```sql
+CREATE TABLE deliveries (
+    delivery_id      TEXT PRIMARY KEY,
+    transport_scope  TEXT NOT NULL,
+    source_event_id  TEXT NOT NULL,
+    payload_sha256   TEXT NOT NULL CHECK (
+                         length(payload_sha256) = 64
+                         AND payload_sha256 NOT GLOB '*[^0-9a-f]*'
+                         AND instr(payload_sha256, char(0)) = 0),
+    received_at      TEXT NOT NULL,
+    UNIQUE (transport_scope, source_event_id)
+);
+
+CREATE TABLE observations (
+    observation_id   TEXT PRIMARY KEY,
+    delivery_id      TEXT NOT NULL UNIQUE REFERENCES deliveries (delivery_id) ON DELETE CASCADE,
+    provider         TEXT NOT NULL CHECK (provider IN ('yape', 'plin')),
+    parser_version   TEXT NOT NULL,
+    amount_minor     INTEGER NOT NULL CHECK (
+                         typeof(amount_minor) = 'integer' AND amount_minor > 0),
+    currency         TEXT NOT NULL CHECK (length(currency) = 3 AND currency = upper(currency)),
+    reference_sha256 TEXT CHECK (
+                         reference_sha256 IS NULL OR (
+                             length(reference_sha256) = 64
+                             AND reference_sha256 NOT GLOB '*[^0-9a-f]*'
+                             AND instr(reference_sha256, char(0)) = 0)),
+    source_timestamp TEXT,
+    observed_on      TEXT NOT NULL CHECK (length(observed_on) = 10),
+    observed_at      TEXT NOT NULL,
+    received_at      TEXT NOT NULL
+);
+
+CREATE INDEX idx_observations_cohort ON observations (observed_on, currency);
+
+CREATE TABLE statements (
+    statement_id   TEXT PRIMARY KEY,
+    content_sha256 TEXT NOT NULL UNIQUE CHECK (
+                       length(content_sha256) = 64
+                       AND content_sha256 NOT GLOB '*[^0-9a-f]*'
+                       AND instr(content_sha256, char(0)) = 0),
+    filename       TEXT NOT NULL,
+    provider       TEXT CHECK (provider IS NULL OR provider IN ('yape', 'plin')),
+    row_count      INTEGER NOT NULL CHECK (row_count >= 0),
+    imported_at    TEXT NOT NULL
+);
+
+CREATE TABLE transactions (
+    transaction_id   TEXT PRIMARY KEY,
+    statement_id     TEXT NOT NULL REFERENCES statements (statement_id) ON DELETE CASCADE,
+    row_number       INTEGER NOT NULL CHECK (row_number >= 1),
+    amount_minor     INTEGER NOT NULL CHECK (
+                         typeof(amount_minor) = 'integer' AND amount_minor > 0),
+    currency         TEXT NOT NULL CHECK (length(currency) = 3 AND currency = upper(currency)),
+    booked_on        TEXT NOT NULL CHECK (length(booked_on) = 10),
+    reference_sha256 TEXT CHECK (
+                         reference_sha256 IS NULL OR (
+                             length(reference_sha256) = 64
+                             AND reference_sha256 NOT GLOB '*[^0-9a-f]*'
+                             AND instr(reference_sha256, char(0)) = 0)),
+    source_timestamp TEXT,
+    UNIQUE (statement_id, row_number)
+);
+
+CREATE INDEX idx_transactions_cohort ON transactions (booked_on, currency);
+
+CREATE TABLE obligations (
+    obligation_id    TEXT PRIMARY KEY,
+    amount_minor     INTEGER NOT NULL CHECK (
+                         typeof(amount_minor) = 'integer' AND amount_minor > 0),
+    currency         TEXT NOT NULL CHECK (length(currency) = 3 AND currency = upper(currency)),
+    reference_sha256 TEXT CHECK (
+                         reference_sha256 IS NULL OR (
+                             length(reference_sha256) = 64
+                             AND reference_sha256 NOT GLOB '*[^0-9a-f]*'
+                             AND instr(reference_sha256, char(0)) = 0)),
+    due_on           TEXT CHECK (due_on IS NULL OR length(due_on) = 10),
+    created_at       TEXT NOT NULL
+);
+
+CREATE TABLE outcomes (
+    outcome_id    TEXT PRIMARY KEY,
+    origin        TEXT NOT NULL CHECK (origin IN ('ingestion', 'reconciliation')),
+    outcome_class TEXT NOT NULL CHECK (outcome_class IN (
+                      'UNAMBIGUOUS_MATCH', 'AGGREGATE_AMBIGUOUS',
+                      'UNMATCHED', 'CONTRADICTORY')),
+    reason_code   TEXT NOT NULL,
+    explanation   TEXT NOT NULL,
+    delivery_id   TEXT REFERENCES deliveries (delivery_id) ON DELETE CASCADE,
+    created_at    TEXT NOT NULL,
+    UNIQUE (outcome_id, outcome_class),
+    CHECK (
+        (reason_code = 'MATCHED_REFERENCE'
+            AND outcome_class = 'UNAMBIGUOUS_MATCH' AND origin = 'reconciliation')
+        OR (reason_code = 'AGGREGATE_TOTALS_MATCH'
+            AND outcome_class = 'AGGREGATE_AMBIGUOUS' AND origin = 'reconciliation')
+        OR (reason_code IN ('NO_FINANCIAL_BACKING', 'NO_NOTIFICATION',
+                            'NO_CANDIDATE_IN_WINDOW', 'SCOPE_UNKNOWN', 'SUBSET_EXHAUSTED')
+            AND outcome_class = 'UNMATCHED' AND origin = 'reconciliation')
+        OR (reason_code = 'CONFLICTING_REFERENCE'
+            AND outcome_class = 'CONTRADICTORY' AND origin = 'reconciliation')
+        OR (reason_code IN ('UNKNOWN_PROVIDER_FORMAT', 'MALFORMED_PAYLOAD', 'EVENT_ID_CONFLICT')
+            AND outcome_class = 'CONTRADICTORY' AND origin = 'ingestion')
+    )
+);
+
+CREATE INDEX idx_outcomes_delivery ON outcomes (delivery_id);
+
+-- The composite foreign key plus the role check make a MATCHED member
+-- impossible under any class other than UNAMBIGUOUS_MATCH, in either table.
+CREATE TABLE outcome_observations (
+    outcome_id     TEXT NOT NULL,
+    observation_id TEXT NOT NULL REFERENCES observations (observation_id) ON DELETE CASCADE,
+    outcome_class  TEXT NOT NULL,
+    role           TEXT NOT NULL CHECK (role IN ('MATCHED', 'MEMBER')),
+    PRIMARY KEY (outcome_id, observation_id),
+    FOREIGN KEY (outcome_id, outcome_class)
+        REFERENCES outcomes (outcome_id, outcome_class) ON DELETE CASCADE,
+    CHECK (role <> 'MATCHED' OR outcome_class = 'UNAMBIGUOUS_MATCH')
+);
+
+CREATE TABLE outcome_transactions (
+    outcome_id     TEXT NOT NULL,
+    transaction_id TEXT NOT NULL REFERENCES transactions (transaction_id) ON DELETE CASCADE,
+    outcome_class  TEXT NOT NULL,
+    role           TEXT NOT NULL CHECK (role IN ('MATCHED', 'MEMBER')),
+    PRIMARY KEY (outcome_id, transaction_id),
+    FOREIGN KEY (outcome_id, outcome_class)
+        REFERENCES outcomes (outcome_id, outcome_class) ON DELETE CASCADE,
+    CHECK (role <> 'MATCHED' OR outcome_class = 'UNAMBIGUOUS_MATCH')
+);
+
+-- A member settles at most one outcome.
+CREATE UNIQUE INDEX ux_outcome_observations_matched
+    ON outcome_observations (observation_id) WHERE role = 'MATCHED';
+
+CREATE UNIQUE INDEX ux_outcome_transactions_matched
+    ON outcome_transactions (transaction_id) WHERE role = 'MATCHED';
+
+-- UNAMBIGUOUS_MATCH is strictly one observation to one transaction, so an
+-- outcome may carry at most one MATCHED member of each kind.
+CREATE UNIQUE INDEX ux_outcome_single_matched_observation
+    ON outcome_observations (outcome_id) WHERE role = 'MATCHED';
+
+CREATE UNIQUE INDEX ux_outcome_single_matched_transaction
+    ON outcome_transactions (outcome_id) WHERE role = 'MATCHED';
+
+CREATE TABLE webhook_stats (
+    singleton      INTEGER PRIMARY KEY CHECK (singleton = 1),
+    accepted_count INTEGER NOT NULL DEFAULT 0 CHECK (accepted_count >= 0),
+    replay_count   INTEGER NOT NULL DEFAULT 0 CHECK (replay_count >= 0),
+    conflict_count INTEGER NOT NULL DEFAULT 0 CHECK (conflict_count >= 0)
+);
+
+INSERT INTO webhook_stats (singleton) VALUES (1);
+```
+
+An `observations` row exists only for a successfully parsed notification: its
+amount, currency, and reference checks are unconditional. A notification that
+authenticates but cannot be parsed produces no observation; it is recorded as an
+ingestion-origin `CONTRADICTORY` outcome attached to its `delivery_id`, so it is
+visible but never counts as money.
+
+`origin` separates the two producers of an outcome, and the `outcomes` check
+locks the reason-code vocabulary to its class and origin, so an arbitrary reason
+code cannot be stored. `ingestion` writes only `CONTRADICTORY` exceptions and
+never touches an existing delivery or observation. `reconciliation` writes the
+four-way classification for the members it examined.
+
+### 7.1 Transaction boundaries
+
+Each write path has exactly one boundary and one retry discipline:
+
+| Path | Boundary | Idempotency mechanism | Failure behaviour |
+| --- | --- | --- | --- |
+| Webhook `202` | one `BEGIN IMMEDIATE`: insert `deliveries`, then the parsed `observations` row or the ingestion exception, then `accepted_count += 1`, commit | `deliveries` primary key + `UNIQUE (transport_scope, source_event_id)` | any error rolls back evidence and counter together |
+| Webhook `200` | one `BEGIN IMMEDIATE`: compare the existing `payload_sha256`, then `replay_count += 1`, commit | canonical hash equality | no observation, transaction, or delivery row is written or changed |
+| Webhook `409` | one `BEGIN IMMEDIATE`: insert-or-ignore the deterministic exception outcome, then `conflict_count += 1`, commit | exception primary key derived from `(delivery_id, payload_sha256)` | the existing delivery and observation rows are never updated or deleted |
+| CSV import | one `BEGIN IMMEDIATE` per file: insert `statements`, insert every `transactions` row, commit | `statement_id` primary key and `content_sha256 UNIQUE` | existing statement → no-op replay; bad row or count mismatch → rollback, nothing persisted |
+| Reconciliation run | one `BEGIN IMMEDIATE` per run: delete and reinsert only `origin = 'reconciliation'` outcomes for the members it examined, plus their membership rows, commit | deterministic `outcome_id`; per-member and per-outcome `MATCHED` indexes | any error rolls the run back; a partially classified run is never visible; `origin = 'ingestion'` rows are untouched |
+| Read paths (dashboard, export) | no explicit write transaction | WAL snapshot readers | readers never block writers |
+
+`BEGIN IMMEDIATE` takes the write lock up front, so two concurrent deliveries of
+the same identity serialize on the database lock instead of racing between a
+read check and an insert: exactly one inserts and the other becomes a replay or
+a conflict. Counters move in the same transaction as the row that justifies
+them, so telemetry can never drift from evidence.
+
+Transport-level rejections write nothing: `400` (unparseable JSON), `401` (bad
+credentials), `413` (oversized body), and `422` (envelope validation failure) are
+returned without rows, without ingestion exceptions, and without counter
+changes. Only authenticated, envelope-valid deliveries produce rows, telemetry,
+or ingestion exceptions, which keeps the database free of bodies and
+unauthenticated noise.
+
+### 7.2 Foreign keys, cascades, and replacement
+
+The cascades describe deletion of rows, not of parents, and v0.1 ships no
+delete feature; they only keep manual maintenance from leaving dangling
+references.
+
+| Cascade | True behaviour |
+| --- | --- |
+| `observations.delivery_id → deliveries` | deleting a delivery deletes its observation |
+| `outcomes.delivery_id → deliveries` | deleting a delivery deletes the ingestion exceptions attached to it |
+| `outcome_observations.(outcome_id, outcome_class) → outcomes` | composite foreign key: deleting an **outcome** deletes its membership rows, and a row whose `outcome_class` disagrees with its parent cannot exist |
+| `outcome_transactions.(outcome_id, outcome_class) → outcomes` | same rule for statement members |
+| `outcome_observations.observation_id → observations` | deleting an observation deletes the membership rows that point at it, and **does not** delete the parent outcome, which remains with fewer members |
+| `outcome_transactions.transaction_id → transactions` | same rule for statement rows: membership disappears, the outcome row stays |
+| `transactions.statement_id → statements` | deleting a statement deletes its transactions, whose membership rows then disappear by the cascade above |
+
+A reconciliation-origin outcome left without members is replaced by the next run
+that re-classifies those members; it is never re-attributed to a member that
+still exists. Ingestion exceptions are not part of that replacement: the
+materialized finance view a reconciliation run rebuilds is exactly the
+`origin = 'reconciliation'` classification, while `origin = 'ingestion'`
+exceptions (unknown provider format, unusable content, event-id conflict) stay
+visible across runs until their delivery is deleted.
+
+### 7.3 Webhook bookkeeping
+
+One singleton row in `webhook_stats` holds the three counters. `singleton` is a
+primary key constrained to `1`, so a second row cannot exist.
+
+| Term | Definition |
+| --- | --- |
+| admitted attempt | a request that passed authentication, the size limit, and envelope validation; it is exactly one of accepted, replay, or conflict |
+| accepted | a new delivery identity was persisted (observation or ingestion exception) → `accepted_count += 1` |
+| replay | an existing delivery identity with an identical canonical hash → `replay_count += 1` |
+| conflict | an existing delivery identity with a different canonical hash → `conflict_count += 1` |
+| total admitted attempts | `accepted_count + replay_count + conflict_count`, derived and never stored separately |
+| unique effects | `accepted_count` |
+| retries | `replay_count + conflict_count`, i.e. repeats of an existing delivery identity |
+
+| Response | Counter movement |
+| --- | --- |
+| `202` accepted | `accepted_count += 1` |
+| `200` replay | `replay_count += 1` |
+| `409` conflict | `conflict_count += 1` |
+| `400`, `401`, `413`, `422` | none — malformed and unauthenticated requests are never counted |
+
+A retry changes telemetry only: a replay writes no evidence row, and a conflict
+writes at most one exception row for its distinct payload hash while leaving the
+existing delivery, observation and financial rows untouched. Because the sender
+is authenticated, repeated conflicting payloads are not treated as an
+unauthenticated write-amplification risk in v0.1; each distinct conflicting hash
+produces one idempotent exception record.
+
+## 8. Reconciliation contract
+
+`tieout==0.1.0` supplies the matching math. We own everything around it.
+
+| Layer | Owner | Rule |
+| --- | --- | --- |
+| Exact 1:1 and subset arithmetic over integer minor units | `tieout` | pinned library, never re-implemented here |
+| Intraday temporal correlation | this project | candidate cohort narrowing only |
+| Evidence separation, idempotency, outcome classification, explanations | this project | never delegated to the library |
+| Contract types | this project | `tieout` types never appear in domain models, API schemas, or CLI output |
+
+The adapter (`src/payment_reconciliation/reconciliation/tieout_adapter.py`,
+landing with the reconciliation slice) converts our models into `tieout.Record`
+/ `tieout.Source` / `tieout.Rule` values, calls `tieout.reconcile`, and maps the
+result back into our outcome models. Nothing else in the codebase imports
+`tieout`.
+
+### 8.1 Locked matching rules
+
+Matching runs in separate phases. Amount and currency are **not** pre-filters on
+the members of a group: a cohort is built first, and only then is it settled or
+declared ambiguous.
+
+| Phase | Inputs | Narrows? | Decides? |
+| --- | --- | --- | --- |
+| 1. Cohort | every observation and statement row joined by compatible dates (`observed_on` / `booked_on`, or the intraday window when both instants exist) inside the same transport/provider scope | yes | no |
+| 2. Reference conflicts | non-empty normalized references present in a known provider scope | no | yes: a shared reference with divergent amount or currency is `CONFLICTING_REFERENCE` |
+| 3. Currency partitions | the remaining cohort, split per currency | no | never across currencies |
+| 4. 1:1 settlement | partitions with exactly one observation and one row, equal amounts, and a unique mutual non-empty reference | no | yes: `UNAMBIGUOUS_MATCH` |
+| 5. Group arithmetic | partitions with several members on either side, using 1:1, 1:N, and N:1 sums | no | yes, at group level only: `AGGREGATE_AMBIGUOUS` or `SUBSET_EXHAUSTED` |
+| 6. Unmatched | members no phase explained | no | no |
+
+The locked rules:
+
+1. **Narrowing only.** Transport scope and calendar dates (plus instants when
+   both exist) build cohorts. Neither amount nor currency removes a member from
+   a cohort, so a 25.00 observation and a 10.00 + 15.00 pair are studied in the
+   same cohort.
+2. **Explicit real date projection.** `tieout.Record` takes a `datetime.date`.
+   The adapter projects `booked_on` for a statement row and `observed_on` for an
+   observation, and rejects a `datetime` before the library call. Instants stay
+   app-owned and are used only for narrowing.
+3. **Reference admissibility.** A reference participates only when it is
+   non-empty after normalization, is stored as a digest, and both sides have a
+   known provider scope. An empty or whitespace-only reference is stored as
+   `NULL` on both channels and never hashed, so it can never join two rows.
+4. **Reference conflicts first.** A shared non-empty reference inside a known
+   provider scope whose amount or currency diverges is
+   `CONTRADICTORY`/`CONFLICTING_REFERENCE`. This is evaluated before currency
+   partitioning, so a same-reference cross-currency pair is reported as a
+   conflict instead of dissolving into two unrelated unmatched sides.
+5. **Currencies never mix.** After reference handling, a cohort is partitioned by
+   currency. No cross-currency amount is ever matched, and a cross-currency pair
+   that merely happens to be near in time is **not** a contradiction. The only
+   cross-currency exception is rule 4: the same non-empty reference in a known
+   scope with an incompatible amount or currency is a reference conflict, not a
+   currency mismatch.
+6. **Settlement requires distinguishing evidence.** `UNAMBIGUOUS_MATCH` needs
+   exactly one observation and one transaction in the same currency with equal
+   amounts and a unique mutual non-empty reference. A reference-free 1×1 cohort
+   never settles, even though `tieout` would pair the singleton; dates and
+   amounts alone are not identity.
+7. **Groups stay unassigned, and the two kinds of doubt stay distinct.** A
+   cohort whose members form a **single complete, balanced member set** (1:1,
+   1:N, and N:1 sums, every member used exactly once, totals equal per currency)
+   is `AGGREGATE_AMBIGUOUS` with `AGGREGATE_TOTALS_MATCH`. Inside that one set the
+   only remaining freedom is **permutation** — which observation pairs with which
+   row — and permutations are not evidence: no `MATCHED` role is written and no
+   pairing is reported. The group check is arithmetic over the member multiset,
+   so it never depends on the library returning an identity permutation, on the
+   order a search visits candidates, or on any pairing the library happens to
+   emit. When instead **several distinct complete member sets compete** (different
+   members or different groupings each fit and none is proven), or only a partial
+   assignment exists, the cohort is unresolved: `UNMATCHED` with
+   `SUBSET_EXHAUSTED`. There is no best-effort pairing, no scoring tiebreak, and
+   no guessing when a search limit is reached.
+8. **Library output is not financial evidence.** A `tieout` match alone never
+   confirms funds, its singleton and date-preference heuristics are never
+   treated as distinguishing evidence, and any similarity, confidence, or score
+   it returns is never routed into an outcome as proof. Only the structural rules
+   above decide.
+9. **Explicit contradictions only.** The contradiction set is closed: a shared
+   reference with an incompatible amount or currency, an unknown provider format,
+   a malformed or unsupported payload, and a recorded event-id conflict. Nothing
+   else — including near-in-time rows and cross-currency rows without a shared
+   reference — is ever labelled `CONTRADICTORY`.
+
+### 8.2 Outcome semantics
+
+Four semantic classes, two of them with a directional alias that the CLI and
+dashboard may display:
+
+| Class | Alias by direction | Meaning | Membership roles written |
+| --- | --- | --- | --- |
+| `UNAMBIGUOUS_MATCH` | — | exactly one observation and exactly one independent transaction, linked by a unique mutual shared reference with exact amount and currency in a known scope and admissible time | one observation `MATCHED`, one transaction `MATCHED` |
+| `AGGREGATE_AMBIGUOUS` | — | the cohort forms a single complete, balanced member set (1:1 / 1:N / N:1 arithmetic), so only permutation inside that set is undetermined | every member `MEMBER`, nothing `MATCHED` |
+| `UNMATCHED` | `UNCORROBORATED` when an observation has no backing; `UNMATCHED` when a statement row has no observation | one side exists without the other, no admissible candidate exists, or several complete member sets compete and none is proven | the affected members `MEMBER` |
+| `CONTRADICTORY` | `REJECTED` for malformed or unknown payloads | an incompatible amount or currency behind a shared non-empty reference, or a recorded ingestion exception; a currency difference without a shared reference is never this class | members as listed per reason code |
+
+Reason codes (locked vocabulary):
+
+| Reason code | Class | Origin | Raised when | Members recorded |
+| --- | --- | --- | --- | --- |
+| `MATCHED_REFERENCE` | `UNAMBIGUOUS_MATCH` | `reconciliation` | unique mutual shared reference digest, same known provider scope, exact amount and currency, admissible time | observation and its single transaction, both `MATCHED` |
+| `AGGREGATE_TOTALS_MATCH` | `AGGREGATE_AMBIGUOUS` | `reconciliation` | one complete, balanced member set in one currency; only permutation inside that set is undetermined, so no pairing is reported | every cohort member `MEMBER` |
+| `NO_FINANCIAL_BACKING` | `UNMATCHED` | `reconciliation` | observation with no corroborating statement row | observation `MEMBER` |
+| `NO_NOTIFICATION` | `UNMATCHED` | `reconciliation` | statement row with no observation | transaction `MEMBER` |
+| `NO_CANDIDATE_IN_WINDOW` | `UNMATCHED` | `reconciliation` | no candidate after scope, currency, and time narrowing, including cross-currency-only rows that share no reference with the observation | observation `MEMBER` |
+| `SCOPE_UNKNOWN` | `UNMATCHED` | `reconciliation` | both sides carry a reference but at least one provider scope is unknown, so reference equality is inadmissible | both members `MEMBER` |
+| `SUBSET_EXHAUSTED` | `UNMATCHED` | `reconciliation` | several distinct complete member sets compete and none is proven, or only a partial assignment exists; no best-effort pairing, no permutation-based settlement, no search-limit guessing | the examined members `MEMBER` |
+| `CONFLICTING_REFERENCE` | `CONTRADICTORY` | `reconciliation` | the same non-empty independent scoped reference carries an incompatible amount or currency, evaluated before currency partitioning; a currency difference alone, without a shared reference, is not a conflict | both members `MEMBER` |
+| `UNKNOWN_PROVIDER_FORMAT` | `CONTRADICTORY` | `ingestion` | an authenticated envelope-valid delivery names a provider or text that no known parser version recognizes | none; attached to `delivery_id` |
+| `MALFORMED_PAYLOAD` | `CONTRADICTORY` | `ingestion` | an authenticated envelope-valid delivery is semantically unusable: `schema_version` is an integer other than `1`, or `message_type` does not denote a notification | none; attached to `delivery_id` |
+| `EVENT_ID_CONFLICT` | `CONTRADICTORY` | `ingestion` | the same device and `event_id` arrive with a different canonical payload hash (`409`); recorded once per distinct conflicting hash | none; attached to the existing `delivery_id`, whose row is never modified |
+
+Amounts and currencies are matched exactly; there is no tolerance, no fuzzy text
+matching, and no currency conversion anywhere in the system.
+
+### 8.3 Normative synthetic cohorts
+
+These cohorts are the reference scenarios for the reconciliation slice. Amounts
+are `PEN` unless stated, all members share one known provider scope and one
+calendar date, and the reference column shows the normalized reference or "no
+reference".
+
+| Cohort | Observations | Statement rows | Expected class | Expected reason code |
+| --- | --- | --- | --- | --- |
+| S1 | S/ 25.00 (no reference) | S/ 10.00 + S/ 15.00 (no reference) | `AGGREGATE_AMBIGUOUS` | `AGGREGATE_TOTALS_MATCH` |
+| S2 | S/ 10.00 + S/ 15.00 (no reference) | S/ 25.00 (no reference) | `AGGREGATE_AMBIGUOUS` | `AGGREGATE_TOTALS_MATCH` |
+| S3 | S/ 10.00 + S/ 10.00 (no reference) | S/ 10.00 + S/ 10.00 (no reference) | `AGGREGATE_AMBIGUOUS` | `AGGREGATE_TOTALS_MATCH` |
+| S4 | S/ 10.00 reference R1 | S/ 10.00 reference R1 | `UNAMBIGUOUS_MATCH` | `MATCHED_REFERENCE` |
+| S5 | S/ 10.00 reference R2 | S/ 12.00 reference R2 | `CONTRADICTORY` | `CONFLICTING_REFERENCE` |
+| S6 | S/ 10.00 (no reference) | S/ 10.00 (no reference) | `AGGREGATE_AMBIGUOUS` | `AGGREGATE_TOTALS_MATCH` |
+| S7 | S/ 10.00 (no reference) | S/ 10.00 USD (no reference) | `UNMATCHED` | `NO_CANDIDATE_IN_WINDOW` |
+| S8 | S/ 10.00 + S/ 20.00 + S/ 30.00 + S/ 40.00 (no reference) | S/ 30.00 + S/ 70.00 (no reference) | `UNMATCHED` | `SUBSET_EXHAUSTED` |
+
+Reading the table:
+
+- **S1 and S2** are the same arithmetic in both directions (1:N and N:1). The
+  totals balance exactly, so the cohort is ambiguous; neither direction assigns
+  a pair.
+- **S3** is the duplicate-10.00 2×2: two equal observations and two equal rows
+  with no distinguishing reference. There is exactly **one** complete, balanced
+  member set — all four members, 10.00 + 10.00 on each side — and the only
+  freedom inside it is which observation pairs with which row. A permutation is
+  not a competing member set and is not evidence, so the answer is
+  unequivocally `AGGREGATE_AMBIGUOUS`: nothing is paired, no `MATCHED` role is
+  written, and the result does not depend on whether a search happens to emit
+  the identity permutation.
+- **S4** is the only cohort that settles, and only because one unique non-empty
+  reference appears on both sides in a known scope with equal amount and
+  currency.
+- **S5** is a reference conflict: the same non-empty scoped reference carries an
+  incompatible amount, so the result is explicit rather than silently unmatched.
+- **S6** shows that a reference-free 1×1 cohort does not settle; a library
+  singleton pairing is not identity.
+- **S7** shows that a cross-currency pair on the same date, sharing no reference,
+  is not a contradiction: the rows are simply never candidates for each other.
+  S5 is the boundary case where a shared reference makes the difference
+  explicit. Currency difference is therefore never decisive by itself: what is
+  decisive is the shared non-empty reference or its absence.
+- **S8** is the competing-member-set case, and the contrast with S3 is the point
+  of the table: the same totals can be explained by two genuinely different
+  groupings — {10.00, 20.00} against 30.00 with {30.00, 40.00} against 70.00, or
+  30.00 alone against 30.00 with {10.00, 20.00, 40.00} against 70.00. Two or more
+  complete member sets compete, none is proven, and no set is complete on the
+  remaining evidence, so the cohort is unresolved (`SUBSET_EXHAUSTED`) rather
+  than merely permuted (`AGGREGATE_AMBIGUOUS`).
+
+## 9. Package and command surface
+
+| Name | State |
+| --- | --- |
+| `import payment_reconciliation` | available now; exposes `__version__` |
+| `payment-reconciliation` console script | declared only when `cli.py` exists (CLI slice); a declared entry point that imports a missing module breaks every install |
+| `docs/SPEC.md` | this file |
+
+## 10. AndroidMessage487 transport path
+
+This section documents the transport shape our webhook is built to accept. It
+is a design contract derived from the public source of AndroidMessage487 v1.2.1
+(MIT, commit `eab80f37e9f4e968db6e67a6509ee3d5f19b856d`), including its
+`WebhookClient` payload construction. **No APK was executed and no live
+compatibility is claimed**; the guide and sample payload that accompany this
+contract land with the documentation slice.
+
+| Collector behaviour | Our contract |
+| --- | --- |
+| Body is JSON v1; `schema_version` is written as the JSON integer `1`, not a string | the key is required, its type is an envelope check, and the value `1` is a semantics check |
+| Nine keys are always present; `title`, `sender`, `channel_id` are nullable in the collector and may be omitted by `JSONObject` | those three are optional and nullable; canonical form normalizes absent and `null` to `null`, so both hash identically |
+| Text-only notification subset: no images, attachments, or media fields | the twelve documented keys are the entire recognized set; the nine required keys must be present, the three optional keys may be absent or `null`, and any other key is an envelope rejection reported as `unknown_key` |
+| `source` carries the provider package name (for example `com.bcp.innovacxion.yapeapp`) and `source_name` an untrusted label | neither is the transport scope and neither is persisted; they only feed parser resolution, and `provider` is derived from the parser version that matched |
+| `Authorization: Bearer <token>` | `PAYRECON_WEBHOOK_TOKEN`, constant-time comparison, `401` with no body on mismatch |
+| `event_id` is stable across retries and the retried body is byte-identical | `delivery_id` is the single derivation in [§2](#2-identities); an identical canonical hash returns `200` |
+| Delivery is confirmed only for JSON `{"status": "accepted", "event_id": "<the same event_id>"}` | exactly that body for both `202` and `200` |
+| `occurred_at` is created by the collector's wall clock | stored as `observed_at`, with the reported date component kept as `observed_on`; `source_timestamp` stays `NULL` because no provider timestamp is reported |
+| Optional content-based deduplication inside the collector | **must be disabled** so two legitimate identical payments with different event ids are delivered as two events; our layer never deduplicates on content either |
+| `device_id`, `device_code` | `device_id` only as a digest inside the delivery identity and transport scope; `device_code` never persisted, never logged |
+| Attachments, body text | never persisted or logged by us |
+
+The transport scope is derived from the authenticated body as documented in
+[§2](#2-identities): a fixed collector namespace plus a digest prefix of the
+device identifier. It is stable across retries, distinct per device, and
+contains no raw device identifier. The wire `source` key never becomes the
+scope, and the wire `event_id` is never re-encoded into `source_event_id`.
+
+Example request body (one delivery; retries repeat it byte for byte):
+
+```json
+{
+  "schema_version": 1,
+  "event_id": "9f0c1d2b7a4e4c53b0f1a4d8c0e9b712",
+  "device_id": "e7b2c1d4-3a91-4b7e-9a2c-5f8d0e1a2b3c",
+  "device_code": "device-local-code",
+  "message_type": "notification",
+  "occurred_at": "2026-01-15T14:32:07Z",
+  "source": "com.bcp.innovacxion.yapeapp",
+  "source_name": "Yape",
+  "text": "Pago recibido: S/ 25.00 de Cliente Sintetico",
+  "title": "Yape",
+  "sender": "Yape",
+  "channel_id": "payments"
+}
+```
+
+Required response for the collector to consider the delivery delivered:
+
+```json
+{"status": "accepted", "event_id": "9f0c1d2b7a4e4c53b0f1a4d8c0e9b712"}
+```
+
+## 11. Security and privacy baseline
+
+- The webhook is authenticated, size-limited, and strictly validated in two
+  tiers; the app fails closed when no token is configured.
+- Auth proves an authorized sender, not settled funds; the README and the
+  Android guide (documentation slice) repeat that sentence wherever the token is
+  mentioned.
+- Error bodies are sanitized without exception: `422` reports closed identifiers
+  only (`missing_key`, `unknown_key`, `value_type`, `value_range`,
+  `timestamp_format`) and never a submitted key name, value, FastAPI `input`/`ctx`
+  payload, or notification text; `409` echoes only the bounded logical
+  `delivery_id`.
+- Rejected requests persist nothing: no body, no observation, no exception, no
+  counter change.
+- PII minimization is enforced at the schema level: no message text, no sender
+  names, no device codes, no clear-text references, no raw device identifiers.
+- Logs are allowlisted: identifiers, statuses, counters, reason codes. Bodies,
+  headers, tokens, security codes, and notification text never enter a log line.
+- Yape security codes are never stored, echoed, or logged.
+- Fixtures are synthetic or anonymized; no real financial data enters the
+  repository, tests, benchmarks, or demo.
+
+## 12. Delivery plan
+
+| Area | Package path | State |
+| --- | --- | --- |
+| Scaffold, SPEC, attribution, CI | `pyproject.toml`, `uv.lock`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/workflows/ci.yml`, `docs/SPEC.md` | present |
+| Domain (money, timestamps, evidence models) | `src/payment_reconciliation/domain/` | planned |
+| Parsers (versioned Yape/Plin, explicit unknown-format rejection) | `src/payment_reconciliation/parsers/` | planned |
+| Storage (schema, transactions, idempotency, counters) | `src/payment_reconciliation/storage/` | planned |
+| Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | planned |
+| Reconciliation (`tieout` adapter, cohort phases, classifier) | `src/payment_reconciliation/reconciliation/` | planned |
+| API and dashboard | `src/payment_reconciliation/api/` | planned |
+| CLI, examples, architecture/limits docs | `src/payment_reconciliation/cli.py`, `examples/`, `docs/` | planned |
+
+## 13. Verification and attribution
+
+| Gate | Command | Must show |
+| --- | --- | --- |
+| Environment | `uv sync --locked --python 3.12` | no lockfile drift |
+| Pinned dependency | `uv run python -c "import tieout; assert tieout.__version__ == '0.1.0'; print(tieout.__version__)"` | `0.1.0` |
+| Lint | `uv run ruff check .` | no findings (includes `DTZ`) |
+| Types | `uv run mypy src tests` | no errors (`--strict`) |
+| Tests | `uv run pytest` | all pass |
+| Whitespace | `git diff --check` | no output |
+
+Parts of this document are executed by the test suite rather than trusted as
+prose:
+
+| Check | Proof |
+| --- | --- |
+| Wire example | the JSON block is parsed; `schema_version` must be the integer `1`; the example must show all twelve documented keys; `occurred_at` must parse as a UTC instant |
+| Ack example | the accepted response must name the same `event_id` as the request example |
+| Normative cohorts | the cohort table is parsed; S1–S8 must carry the expected class and reason code, S1/S2 must show both directions of the 25.00 = 10.00 + 15.00 arithmetic, S3 must be the duplicate-10.00 2×2, S8 must show competing complete member sets, and S4 must be the only settling cohort |
+| Schema | the single SQL DDL block is applied to a temporary SQLite database; identity uniqueness, actual-integer positive amounts, lowercase 64-hex digests with no embedded NUL, provider namespaces, the singleton counter row, reason-code/class/origin congruence, the per-member and per-outcome `MATCHED` limits, and the class restriction on `MATCHED` roles in both relation tables are enforced there |
+| Identity | `observations` must not carry a second copy of the scope or event identity |
+| Outcome vocabulary | the reason-code table must contain exactly the locked codes with their class and origin, and those classes must match the DDL constraint |
+
+`LICENSE` is Apache-2.0 and ships in the built distribution.
+`THIRD_PARTY_NOTICES.md` records exact versions, licenses, and provenance for
+every third-party component: runtime dependencies (`tieout`, FastAPI, Pydantic,
+Typer, Rich), development tools (pytest, Hypothesis, ruff, mypy), and the
+projects read for format compatibility without being dependencies. No
+third-party source is vendored in this repository.
+
+## Checklist
+
+- [ ] `uv sync --locked --python 3.12` reproduces the environment and `tieout` imports as `0.1.0`.
+- [ ] The five identifiers in [§2](#2-identities) are still distinct, and `delivery_id` has exactly one derivation.
+- [ ] `schema_version` is the JSON integer `1`, the string `"1"` is rejected, and optional keys may be absent or `null`.
+- [ ] Two events with different `event_id` and identical text remain two deliveries.
+- [ ] The transport scope is collector namespace plus device digest; no raw device identifier is stored.
+- [ ] Cohorts are built before amounts are considered; amount and currency never pre-filter group members.
+- [ ] `UNAMBIGUOUS_MATCH` comes only from a unique mutual shared reference in a known provider scope.
+- [ ] A reference-free 1×1 cohort does not settle, and 1:N / N:1 / 2×2 cohorts stay `AGGREGATE_AMBIGUOUS` with no `MATCHED` role.
+- [ ] Competing or partial partitions produce `SUBSET_EXHAUSTED`, never a best-effort pairing.
+- [ ] Two equal observations against two equal rows with no reference form one complete member set and stay `AGGREGATE_AMBIGUOUS`, with no pairing and no dependence on an identity permutation.
+- [ ] Distinct competing complete member sets, or a partial assignment, produce `SUBSET_EXHAUSTED` instead of a guessed pairing.
+- [ ] Currency difference alone is never a contradiction; the same non-empty reference with an incompatible amount or currency is `CONFLICTING_REFERENCE` before any currency partition.
+- [ ] Digests reject an embedded NUL as well as wrong length or non-lowercase-hex characters.
+- [ ] Empty or whitespace-only references are `NULL` on both channels and never hashed.
+- [ ] Dates reach `tieout` as explicit real dates (`booked_on`, `observed_on`); instants stay app-owned.
+- [ ] Every `400`/`401`/`413`/`422` writes nothing, and a replay moves telemetry only.
+- [ ] A `409` is recorded once per distinct conflicting hash, stays visible to the CLI and dashboard, and echoes only `delivery_id`.
+- [ ] A `422` reports fixed identifiers only, never a submitted key, value, or notification text.
+- [ ] A reconciliation run replaces only its own outcomes; ingestion exceptions survive across runs.
+- [ ] Every outcome carries a reason code whose class and origin agree with the locked vocabulary.
+- [ ] No message text, device code, token, or clear-text reference appears in the database or logs.
+- [ ] The five package, license, and notices checks still pass unchanged.
+
+## Next step
+
+Implement the domain and parser slices against these contracts, then storage and
+ingestion with the locked counters, then the reconciliation phases and their
+normative cohorts, keeping all gates green before each next area.
