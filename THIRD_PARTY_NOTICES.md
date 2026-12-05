@@ -2,10 +2,72 @@
 
 This project is distributed under the Apache License 2.0 (see `LICENSE`).
 
-**No third-party source code is vendored in this repository.** Every component
-below is consumed as an unmodified package published on the public Python
-Package Index and pinned through `uv.lock`. The only upstream code we studied
-without depending on it is listed separately under "Reference-only projects".
+The reconciliation engine is **vendored source code**, not an external
+dependency: tieout 0.1.0 (Apache-2.0) lives inside the package as
+`src/payment_reconciliation/_tieout/`. Every other third-party component is
+consumed as an unmodified package published on the public Python Package Index
+and pinned through `uv.lock`. Projects we studied without copying or depending on
+are listed separately under "Reference-only projects".
+
+## Vendored source: tieout 0.1.0 (Apache-2.0)
+
+| Item | Value |
+| --- | --- |
+| Upstream | <https://github.com/Vinay-K-Rajith/tieout> |
+| Version / tag | `0.1.0`, commit `d0d9d9b2d3eeea2469f3db427fb41b38ea6a4067` |
+| License | Apache-2.0 |
+| Copyright | Vinay K Rajith |
+| Vendored into | `src/payment_reconciliation/_tieout/` (private module, not part of the public import contract) |
+| License copy | `src/payment_reconciliation/_tieout/LICENSE` is the upstream Apache-2.0 text, byte-for-byte; it ships inside the built wheel |
+| Modification notices | every adapted file states its local changes in its header, as Apache-2.0 §4(b) requires |
+
+The vendored tree and this notice describe the same commit. The project declares
+no `tieout` dependency, installs no `tieout` distribution, and imports no
+top-level `tieout` module at runtime; `payment_reconciliation._tieout.engine`
+carries the version as a literal (`ENGINE_VERSION = "0.1.0"`) instead of reading
+installed distribution metadata.
+
+### Vendored modules
+
+"Verbatim" means byte-for-byte identical to `src/tieout/<module>.py` at that
+commit. All paths are relative to `src/payment_reconciliation/_tieout/`.
+
+| Upstream module | Local module | State and local changes |
+| --- | --- | --- |
+| `src/tieout/errors.py` | `errors.py` | verbatim |
+| `src/tieout/money.py` | `money.py` | adapted: package-relative import; the `register_currency` hint names the vendored module instead of `tieout.money` |
+| `src/tieout/records.py` | `records.py` | adapted: package-relative imports |
+| `src/tieout/conditions.py` | `conditions.py` | adapted: package-relative imports |
+| `src/tieout/matching.py` | `matching.py` | adapted: package-relative imports |
+| `src/tieout/subset_search.py` | `subset_search.py` | adapted: package-relative imports |
+| `src/tieout/result.py` | `result.py` | adapted: package-relative import |
+| `src/tieout/report.py` | `report.py` | adapted: package-relative imports |
+| `src/tieout/engine.py` | `engine.py` | adapted: package-relative imports; `ENGINE_VERSION` is the literal `"0.1.0"` instead of `importlib.metadata.version("tieout")` |
+| `src/tieout/spec.py` | `spec.py` | adapted: package-relative import; YAML file loading (`load_spec`, `_StrictLoader`) removed together with the PyYAML dependency — `parse_spec` validates data the caller has already loaded |
+| `src/tieout/__init__.py` | `__init__.py` | adapted: package docstring and `__all__` without `load_spec` |
+| `src/tieout/cli.py` | — | not vendored: this project owns its own command-line interface |
+| `src/tieout/connectors/{__init__,csv,stripe,camt}.py` | — | not vendored: Stripe payouts and CAMT.053 statements are outside the approved contract, and the generic CSV reader would be a second statement importer beside the locked one; vendoring them would also add `defusedxml` and `click` |
+| `src/tieout/py.typed` | — | not vendored: the distribution does not yet advertise PEP 561 typing |
+
+No matching, money, record, classification, or reporting behavior was changed by
+vendoring. The observable differences are the module namespace, the absence of
+the YAML file loader, the `register_currency` hint text, and the engine version
+source described above.
+
+### Vendored tests
+
+The upstream suite travels with the vendored source, with imports rewritten to
+`payment_reconciliation._tieout`. Every kept case exercises vendored code only.
+
+| Upstream test | Local test (`tests/vendored_tieout/`) | State and exclusions |
+| --- | --- | --- |
+| `tests/test_money.py` | `test_money.py` | imports only |
+| `tests/test_engine.py` | `test_engine.py` | imports only |
+| `tests/test_properties.py` | `test_properties.py` | imports only, minus the CSV-round-trip property, which needs the excluded CSV connector |
+| `tests/test_spec.py` | `test_spec.py` | imports only, minus the four `load_spec` YAML-file tests, excluded with YAML loading |
+| `tests/test_guarantees.py` | `test_guarantees.py` | imports only, minus the connector-dependent cases: generic CSV shape safety, Stripe timezone and date-column handling, CAMT.053 balances/reversals/stable ids, and the `validate_spec` field cross-check |
+| `tests/test_connectors.py` | — | not vendored: the connectors are not vendored |
+| `tests/test_cli.py` | — | not vendored: the upstream CLI is not vendored |
 
 ## Runtime dependencies
 
@@ -13,31 +75,13 @@ Pinned in `pyproject.toml`, resolved exactly in `uv.lock`.
 
 | Package | Version | License | Role |
 | --- | --- | --- | --- |
-| [tieout](https://github.com/Vinay-K-Rajith/tieout) | 0.1.0 (exact pin) | Apache-2.0 | Math-only matching engine (1:1, 1:N, N:1 subset search, integer minor-unit money) used behind `payment_reconciliation.reconciliation.tieout_adapter` |
 | [fastapi](https://github.com/fastapi/fastapi) | 0.165.2 | MIT | Authenticated webhook and dashboard HTTP layer |
-| [pydantic](https://github.com/pydantic/pydantic) | 2.14.4 | MIT | Strict request/parser validation |
+| [pydantic](https://github.com/pydantic/pydantic) | 2.14.4 | MIT | Strict request/parser validation, and the vendored spec/rule models |
 | [typer](https://github.com/fastapi/typer) | 0.29.3 | MIT | Command-line interface |
 | [rich](https://github.com/Textualize/rich) | 14.3.4 | MIT | Terminal output |
 
 License values were read from each installed distribution's metadata
 (`License-Expression` / `License` classifiers) at the locked versions above.
-
-### tieout 0.1.0 provenance
-
-The integration target was verified to be the audited upstream source, not a
-different build:
-
-* Public source tag commit: `d0d9d9b2d3eeea2469f3db427fb41b38ea6a4067`
-  (`Vinay-K-Rajith/tieout`).
-* The PyPI `tieout==0.1.0` wheel and sdist contain the same 17 package files as
-  that tag.
-* Wheel SHA-256: `33171f59fc76289e9208d5b30e9ac4cf5e0069ab2ae181fa5f3c4425d2197dc8`.
-* License shipped in the wheel: Apache-2.0 (matches `LICENSE` in this
-  repository).
-
-`tieout` is pinned exactly (`tieout==0.1.0`). Upgrading it requires re-running
-the provenance check above, because our reconciliation outcomes depend on its
-observable matching behaviour.
 
 ## Development and tooling dependencies
 
@@ -74,7 +118,10 @@ from scratch and tested only against synthetic/anonymized fixtures.
 
 ## Attribution in downstream binaries
 
-`LICENSE` is shipped in the built distribution (`license-files = ["LICENSE"]`).
+The built wheel ships the Apache-2.0 license text twice: the project `LICENSE`
+and the vendored `payment_reconciliation/_tieout/LICENSE`, both under
+`.dist-info/licenses/`, plus the vendored license inside the package directory.
 When redistributing this project, keep this file together with the packages
-listed above; Apache-2.0 (tieout) and MPL-2.0 (Hypothesis, build-time only) both
-require their notices to travel with the software.
+listed above; Apache-2.0 (this project and the vendored engine) and MPL-2.0
+(Hypothesis, test-time only) both require their notices to travel with the
+software.

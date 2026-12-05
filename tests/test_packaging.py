@@ -1,9 +1,11 @@
 """Packaging and public-specification checks for the scaffold slice.
 
 They pin what the scaffold promises: the distribution imports and reports its
-version, the audited ``tieout==0.1.0`` math-only library is really installed
-with the API the reconciliation adapter will wrap, no console script points at
-a CLI module that does not exist yet, and the attribution files are present.
+version, no console script points at a CLI module that does not exist yet, and
+the attribution files are present with the provenance of the vendored matching
+engine. The engine itself is private source under
+``payment_reconciliation/_tieout``; no external ``tieout`` distribution is
+installed or declared, and that boundary is proved in ``test_vendored_tieout``.
 
 They also execute ``docs/SPEC.md`` where a structural proof is possible: the
 collector wire example is parsed as JSON (strict integer ``schema_version``,
@@ -30,9 +32,8 @@ import pytest
 
 PACKAGE: Final = "payment_reconciliation"
 DISTRIBUTION: Final = "payment-reconciliation"
-TIE_OUT: Final = "tieout"
-TIE_OUT_VERSION: Final = "0.1.0"
-TIE_OUT_API: Final = ("Record", "Source", "Rule", "reconcile")
+VENDORED_ENGINE: Final = "payment_reconciliation._tieout"
+VENDORED_VERSION: Final = "0.1.0"
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 SPEC_PATH: Final = REPO_ROOT / "docs" / "SPEC.md"
 
@@ -42,16 +43,10 @@ def test_package_imports_and_reports_installed_version() -> None:
     assert getattr(module, "__version__", None) == importlib.metadata.version(DISTRIBUTION)
 
 
-def test_tieout_matches_the_audited_version() -> None:
-    tieout = importlib.import_module(TIE_OUT)
-    assert getattr(tieout, "__version__", None) == TIE_OUT_VERSION
-    assert importlib.metadata.version(TIE_OUT) == TIE_OUT_VERSION
-
-
-def test_tieout_exposes_the_math_only_api() -> None:
-    tieout = importlib.import_module(TIE_OUT)
-    for name in TIE_OUT_API:
-        assert hasattr(tieout, name), f"tieout is missing {name}"
+def test_vendored_engine_imports_without_a_console_script() -> None:
+    engine = importlib.import_module(VENDORED_ENGINE)
+    assert getattr(engine, "__version__", None) == VENDORED_VERSION
+    assert callable(engine.reconcile)
 
 
 def test_no_console_script_is_declared_before_the_cli_exists() -> None:
@@ -64,10 +59,16 @@ def test_license_and_third_party_notices_are_present() -> None:
     assert "Apache License" in license_text
     assert "Version 2.0" in license_text
 
+    vendored = importlib.import_module(VENDORED_ENGINE)
+    assert vendored.__file__ is not None
+    vendored_license = (Path(vendored.__file__).parent / "LICENSE").read_text(encoding="utf-8")
+    assert vendored_license == license_text, "the vendored copy must ship the Apache-2.0 text"
+
     notices = (REPO_ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
-    assert TIE_OUT in notices
-    assert TIE_OUT_VERSION in notices
+    assert "tieout" in notices
+    assert VENDORED_VERSION in notices
     assert "Apache-2.0" in notices
+    assert "d0d9d9b2d3eeea2469f3db427fb41b38ea6a4067" in notices
 
 
 # --- public specification checks -------------------------------------------------

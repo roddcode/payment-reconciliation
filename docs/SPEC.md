@@ -8,24 +8,30 @@ the identifiers, the SQLite schema, the ingestion and idempotency semantics, the
 webhook transport, and the reconciliation boundary, so the software can be
 understood, run, verified, and maintained without any other document.
 
-This document is normative for v0.1. The repository currently contains only the
-scaffold listed in [§12](#12-delivery-plan): packaging, the pinned dependency,
-CI, and the attribution files. The modules described below are not implemented
-yet, and this document makes no claim about any branch or release state.
+This document is normative for v0.1. The repository currently contains the
+scaffold listed in [§12](#12-delivery-plan) and the in-package Tieout matching
+core at `src/payment_reconciliation/_tieout/` (tieout 0.1.0 source, Apache-2.0,
+with no external dependency). The application layers described below — domain,
+parsers, storage, ingestion, the reconciliation adapter and classifier, and the
+API/dashboard — are planned, not implemented; the later sections describe their
+target contract, and this document makes no claim about any branch or release
+state.
 
 ## Quick path
 
 ```bash
 uv sync --locked --python 3.12
-uv run python -c "import tieout; assert tieout.__version__ == '0.1.0'"
+uv run python -c "from importlib.util import find_spec; from payment_reconciliation._tieout import reconcile; assert callable(reconcile); assert find_spec('tieout') is None"
 uv run ruff check .
 uv run mypy src tests
 uv run pytest
 ```
 
-`tieout==0.1.0` is installed as an exact pin; those five commands are also the
-CI gates (`.github/workflows/ci.yml`). Part of this document is executable: the
-wire example is parsed as JSON, the normative cohorts are parsed from their
+The matching engine is vendored source at
+`src/payment_reconciliation/_tieout/` (tieout 0.1.0, Apache-2.0), so no external
+`tieout` distribution is installed or importable; those five commands are also
+the CI gates (`.github/workflows/ci.yml`). Part of this document is executable:
+the wire example is parsed as JSON, the normative cohorts are parsed from their
 table, and the schema block is applied to a throwaway SQLite database (see
 [§13](#13-verification-and-attribution)).
 
@@ -36,7 +42,7 @@ table, and the schema block is applied to a throwaway SQLite database (see
 | Language | Python 3.12+, `uv` with a committed `uv.lock` |
 | Runtime | `sqlite3` with direct SQL (no ORM), FastAPI, Pydantic v2, Typer + Rich |
 | Dashboard | Server-rendered HTML/CSS/JS served by FastAPI (no Node/React build) |
-| Matching | `tieout==0.1.0` (Apache-2.0) as a pinned math-only library behind an internal adapter |
+| Matching | vendored tieout 0.1.0 source (Apache-2.0) at `payment_reconciliation._tieout`, behind an internal adapter |
 | LLMs in runtime | none; inference count is reported as `0` and inference cost as `$0.00` |
 | Storage | one local SQLite database, WAL mode |
 | Identity | five distinct identifiers (see [§2](#2-identities)) |
@@ -149,10 +155,10 @@ Calendar dates and instants are kept apart:
   `transactions.source_timestamp` (UTC). It is used only when the statement
   actually provides it.
 
-Both sides reach `tieout.Record` as explicit real dates: `booked_on` for a
-statement row and `observed_on` for an observation. A `datetime` is rejected
-before the library call; instants stay app-owned and are used only for
-narrowing.
+Both sides reach `payment_reconciliation._tieout.Record` as explicit real dates:
+`booked_on` for a statement row and `observed_on` for an observation. A
+`datetime` is rejected before the engine call; instants stay app-owned and are
+used only for narrowing.
 
 Candidate narrowing therefore has two modes, and both only narrow:
 
@@ -576,20 +582,21 @@ produces one idempotent exception record.
 
 ## 8. Reconciliation contract
 
-`tieout==0.1.0` supplies the matching math. We own everything around it.
+Vendored tieout 0.1.0 source (`payment_reconciliation._tieout`, Apache-2.0)
+supplies the matching math. We own everything around it.
 
 | Layer | Owner | Rule |
 | --- | --- | --- |
-| Exact 1:1 and subset arithmetic over integer minor units | `tieout` | pinned library, never re-implemented here |
+| Exact 1:1 and subset arithmetic over integer minor units | `payment_reconciliation._tieout` | vendored source, never re-implemented here |
 | Intraday temporal correlation | this project | candidate cohort narrowing only |
-| Evidence separation, idempotency, outcome classification, explanations | this project | never delegated to the library |
-| Contract types | this project | `tieout` types never appear in domain models, API schemas, or CLI output |
+| Evidence separation, idempotency, outcome classification, explanations | this project | never delegated to the engine |
+| Contract types | this project | `_tieout` types never appear in domain models, API schemas, or CLI output |
 
 The adapter (`src/payment_reconciliation/reconciliation/tieout_adapter.py`,
-landing with the reconciliation slice) converts our models into `tieout.Record`
-/ `tieout.Source` / `tieout.Rule` values, calls `tieout.reconcile`, and maps the
-result back into our outcome models. Nothing else in the codebase imports
-`tieout`.
+landing with the reconciliation slice) converts our models into
+`_tieout.Record` / `_tieout.Source` / `_tieout.Rule` values, calls
+`_tieout.reconcile`, and maps the result back into our outcome models. Nothing
+else in the codebase imports `_tieout`.
 
 ### 8.1 Locked matching rules
 
@@ -612,9 +619,9 @@ The locked rules:
    both exist) build cohorts. Neither amount nor currency removes a member from
    a cohort, so a 25.00 observation and a 10.00 + 15.00 pair are studied in the
    same cohort.
-2. **Explicit real date projection.** `tieout.Record` takes a `datetime.date`.
+2. **Explicit real date projection.** `_tieout.Record` takes a `datetime.date`.
    The adapter projects `booked_on` for a statement row and `observed_on` for an
-   observation, and rejects a `datetime` before the library call. Instants stay
+   observation, and rejects a `datetime` before the engine call. Instants stay
    app-owned and are used only for narrowing.
 3. **Reference admissibility.** A reference participates only when it is
    non-empty after normalization, is stored as a digest, and both sides have a
@@ -634,7 +641,7 @@ The locked rules:
 6. **Settlement requires distinguishing evidence.** `UNAMBIGUOUS_MATCH` needs
    exactly one observation and one transaction in the same currency with equal
    amounts and a unique mutual non-empty reference. A reference-free 1×1 cohort
-   never settles, even though `tieout` would pair the singleton; dates and
+   never settles, even though the engine would pair the singleton; dates and
    amounts alone are not identity.
 7. **Groups stay unassigned, and the two kinds of doubt stay distinct.** A
    cohort whose members form a **single complete, balanced member set** (1:1,
@@ -650,7 +657,7 @@ The locked rules:
    assignment exists, the cohort is unresolved: `UNMATCHED` with
    `SUBSET_EXHAUSTED`. There is no best-effort pairing, no scoring tiebreak, and
    no guessing when a search limit is reached.
-8. **Library output is not financial evidence.** A `tieout` match alone never
+8. **Engine output is not financial evidence.** A `_tieout` match alone never
    confirms funds, its singleton and date-preference heuristics are never
    treated as distinguishing evidence, and any similarity, confidence, or score
    it returns is never routed into an outcome as proof. Only the structural rules
@@ -832,11 +839,12 @@ Required response for the collector to consider the delivery delivered:
 | Area | Package path | State |
 | --- | --- | --- |
 | Scaffold, SPEC, attribution, CI | `pyproject.toml`, `uv.lock`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/workflows/ci.yml`, `docs/SPEC.md` | present |
+| Vendored matching engine (money, records, rules, matching, subset search, results, reports) | `src/payment_reconciliation/_tieout/` | present |
 | Domain (money, timestamps, evidence models) | `src/payment_reconciliation/domain/` | planned |
 | Parsers (versioned Yape/Plin, explicit unknown-format rejection) | `src/payment_reconciliation/parsers/` | planned |
 | Storage (schema, transactions, idempotency, counters) | `src/payment_reconciliation/storage/` | planned |
 | Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | planned |
-| Reconciliation (`tieout` adapter, cohort phases, classifier) | `src/payment_reconciliation/reconciliation/` | planned |
+| Reconciliation (adapter, cohort phases, classifier) | `src/payment_reconciliation/reconciliation/` | planned |
 | API and dashboard | `src/payment_reconciliation/api/` | planned |
 | CLI, examples, architecture/limits docs | `src/payment_reconciliation/cli.py`, `examples/`, `docs/` | planned |
 
@@ -845,7 +853,7 @@ Required response for the collector to consider the delivery delivered:
 | Gate | Command | Must show |
 | --- | --- | --- |
 | Environment | `uv sync --locked --python 3.12` | no lockfile drift |
-| Pinned dependency | `uv run python -c "import tieout; assert tieout.__version__ == '0.1.0'; print(tieout.__version__)"` | `0.1.0` |
+| Vendored engine | `uv run python -c "from importlib.util import find_spec; from payment_reconciliation._tieout import reconcile; assert callable(reconcile); assert find_spec('tieout') is None"` | no output |
 | Lint | `uv run ruff check .` | no findings (includes `DTZ`) |
 | Types | `uv run mypy src tests` | no errors (`--strict`) |
 | Tests | `uv run pytest` | all pass |
@@ -863,16 +871,18 @@ prose:
 | Identity | `observations` must not carry a second copy of the scope or event identity |
 | Outcome vocabulary | the reason-code table must contain exactly the locked codes with their class and origin, and those classes must match the DDL constraint |
 
-`LICENSE` is Apache-2.0 and ships in the built distribution.
-`THIRD_PARTY_NOTICES.md` records exact versions, licenses, and provenance for
-every third-party component: runtime dependencies (`tieout`, FastAPI, Pydantic,
+`LICENSE` is Apache-2.0 and ships in the built distribution, together with the
+vendored engine's Apache-2.0 `LICENSE`. `THIRD_PARTY_NOTICES.md` records exact
+versions, licenses, and provenance for every third-party component: the vendored
+engine (tieout 0.1.0, commit `d0d9d9b2d3eeea2469f3db427fb41b38ea6a4067`, with
+per-module and per-test local deltas), runtime dependencies (FastAPI, Pydantic,
 Typer, Rich), development tools (pytest, Hypothesis, ruff, mypy), and the
-projects read for format compatibility without being dependencies. No
-third-party source is vendored in this repository.
+projects read for format compatibility without being dependencies. No external
+`tieout` distribution is installed, declared, or imported.
 
 ## Checklist
 
-- [ ] `uv sync --locked --python 3.12` reproduces the environment and `tieout` imports as `0.1.0`.
+- [ ] `uv sync --locked --python 3.12` reproduces the environment, `payment_reconciliation._tieout.reconcile` is callable, and no `tieout` module or distribution resolves.
 - [ ] The five identifiers in [§2](#2-identities) are still distinct, and `delivery_id` has exactly one derivation.
 - [ ] `schema_version` is the JSON integer `1`, the string `"1"` is rejected, and optional keys may be absent or `null`.
 - [ ] Two events with different `event_id` and identical text remain two deliveries.
@@ -886,14 +896,14 @@ third-party source is vendored in this repository.
 - [ ] Currency difference alone is never a contradiction; the same non-empty reference with an incompatible amount or currency is `CONFLICTING_REFERENCE` before any currency partition.
 - [ ] Digests reject an embedded NUL as well as wrong length or non-lowercase-hex characters.
 - [ ] Empty or whitespace-only references are `NULL` on both channels and never hashed.
-- [ ] Dates reach `tieout` as explicit real dates (`booked_on`, `observed_on`); instants stay app-owned.
+- [ ] Dates reach the vendored engine as explicit real dates (`booked_on`, `observed_on`); instants stay app-owned.
 - [ ] Every `400`/`401`/`413`/`422` writes nothing, and a replay moves telemetry only.
 - [ ] A `409` is recorded once per distinct conflicting hash, stays visible to the CLI and dashboard, and echoes only `delivery_id`.
 - [ ] A `422` reports fixed identifiers only, never a submitted key, value, or notification text.
 - [ ] A reconciliation run replaces only its own outcomes; ingestion exceptions survive across runs.
 - [ ] Every outcome carries a reason code whose class and origin agree with the locked vocabulary.
 - [ ] No message text, device code, token, or clear-text reference appears in the database or logs.
-- [ ] The five package, license, and notices checks still pass unchanged.
+- [ ] The package, license, notices, and vendored-engine boundary checks still pass.
 
 ## Next step
 

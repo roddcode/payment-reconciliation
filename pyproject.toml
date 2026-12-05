@@ -10,15 +10,17 @@ description = "Deterministic, evidence-first payment notification ingestion and 
 # missing README would break builds.
 requires-python = ">=3.12"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+# Both the project licence and the licence of the vendored `_tieout` source ship
+# inside the built distribution.
+license-files = ["LICENSE", "src/payment_reconciliation/_tieout/LICENSE"]
 keywords = ["reconciliation", "payments", "notifications", "sqlite", "fastapi"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-  # Pinned: the audited math-only matching implementation (Apache-2.0).
-  "tieout==0.1.0",
+  # The matching engine is vendored source (`src/payment_reconciliation/_tieout/`),
+  # not an installed distribution: `tieout` is deliberately absent here.
   "fastapi>=0.115,<1",
   "pydantic>=2.9,<3",
   "rich>=13.9,<15",

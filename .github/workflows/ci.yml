@@ -35,8 +35,9 @@ jobs:
       - name: Install locked environment
         run: uv sync --locked --python 3.12
 
-      - name: Verify pinned reconciliation dependency
-        run: uv run python -c "import tieout; assert tieout.__version__ == '0.1.0'; print(tieout.__version__)"
+      - name: Verify the vendored engine needs no external distribution
+        run: >-
+          uv run python -c "from importlib.util import find_spec; from payment_reconciliation._tieout import reconcile; assert callable(reconcile); assert find_spec('tieout') is None"
 
       - name: Lint (ruff, including DTZ timezone rules)
         run: uv run ruff check .
