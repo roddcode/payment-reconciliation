@@ -1,0 +1,3 @@
+Cliente S***o te envió un pago por S/ 25.00
+Nro. de operación: OP-SYNTH-0001
+Código de seguridad: 424242

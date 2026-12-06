@@ -9,13 +9,19 @@ webhook transport, and the reconciliation boundary, so the software can be
 understood, run, verified, and maintained without any other document.
 
 This document is normative for v0.1. The repository currently contains the
-scaffold listed in [§12](#12-delivery-plan) and the in-package Tieout matching
+scaffold listed in [§12](#12-delivery-plan), the in-package Tieout matching
 core at `src/payment_reconciliation/_tieout/` (tieout 0.1.0 source, Apache-2.0,
-with no external dependency). The application layers described below — domain,
-parsers, storage, ingestion, the reconciliation adapter and classifier, and the
-API/dashboard — are planned, not implemented; the later sections describe their
-target contract, and this document makes no claim about any branch or release
-state.
+with no external dependency), the domain layer at
+`src/payment_reconciliation/domain/`, and the versioned parsers at
+`src/payment_reconciliation/parsers/`. Storage, ingestion, the reconciliation
+adapter and classifier, and the API/dashboard are planned, not implemented; the
+later sections describe their target contract, and this document makes no claim
+about any branch or release state.
+
+The only implemented notification grammar is the synthetic `yape/v1` shape
+documented in [§5.6](#56-versioned-parser-rules-v1). No Plin emitter format is
+registered because none has been verified, so unsupported emitters are rejected
+explicitly instead of being guessed from a display label or an amount.
 
 ## Quick path
 
@@ -87,7 +93,7 @@ Three notions stay distinct:
 | Notion | Origin | Persisted |
 | --- | --- | --- |
 | transport scope | derived from us: collector namespace plus device digest prefix | yes, `deliveries.transport_scope` |
-| provider namespace | wire `source` (a provider package name) and `source_name` (an untrusted label), resolved by a parser | only the parser-derived `provider` value and `parser_version` |
+| provider namespace | wire `source` (an emitter application package) and `source_name` (an untrusted display hint), resolved by an explicitly allowlisted parser version | only the parser-derived `provider` value and `parser_version` |
 | source event identity | wire `event_id`, opaque and device-scoped | yes, `deliveries.source_event_id`, unchanged |
 
 `observations` stores no copy of the scope or the event identity:
@@ -245,8 +251,8 @@ body is never stored.
 | `device_code` | string, `1..128` | required | never persisted, never logged |
 | `message_type` | string, `1..32` | required | semantics tier checks it denotes a notification |
 | `occurred_at` | UTC ISO-8601 string | required | stored as `observed_at`, with its reported date component kept as `observed_on` |
-| `source` | string, `1..128` | required | provider package name; input to provider resolution only, never persisted |
-| `source_name` | string, `1..64` | required | untrusted label; input to provider resolution only, never persisted |
+| `source` | string, `1..128` | required | emitter application package name (not the payment channel); input to parser resolution only, never persisted |
+| `source_name` | string, `1..64` | required | untrusted display hint, validated against the emitter allowlist after trim/case-fold; input to parser resolution only, never persisted |
 | `text` | string, `1..2048` | required | parsed in memory, never persisted, never logged; empty text is an envelope rejection |
 | `title` | string or `null` | optional | parsed in memory, never persisted, never logged |
 | `sender` | string or `null` | optional | parsed in memory, never persisted, never logged |
@@ -276,6 +282,69 @@ an unknown provider is never coerced into a guess.
 | conflict exception | reason code, `delivery_id`, and a deterministic identifier; no payload echo, no body, no content |
 | fixtures | synthetic or anonymized only |
 | logs | redacted by allowlist: identifiers, status codes, counters, and reason codes only |
+
+### 5.6 Versioned parser rules (v1)
+
+Parser selection requires **all three**: the wire `source` package is an
+explicitly allowlisted emitter application, the wire `source_name` matches that
+emitter's documented display hint after trimming and case folding, and the
+notification `text` matches that emitter's registered grammar version. A display
+name on its own, a generic package, `title`, `sender`, `channel_id`, or the mere
+presence of an amount selects nothing: `Pago recibido: S/ 25.00` is rejected as
+an unknown provider format, not accepted as money.
+
+The **payment channel** and the **emitter application** are different things.
+`provider` is the payment namespace persisted with an observation (`yape` or
+`plin`); the emitter is the application that produced the notification, named by
+the wire package. The emitter is never the provider and is never persisted.
+Plin is an interoperable payment channel embedded in several banking
+applications, not one universal app with one format, so a Plin grammar is always
+bank/emitter specific. v0.1 registers no verified Plin emitter format: the parser
+registry classifies every Plin emitter as unsupported, and ingestion will record
+that as `UNKNOWN_PROVIDER_FORMAT` once it lands, never as money. The registry
+seam accepts such a format per allowlisted emitter.
+
+One synthetic format is registered. It is this project's own grammar, not a copy
+of a third-party parser, and it claims no real-device compatibility.
+
+| Field | Rule |
+| --- | --- |
+| Emitter package | `com.bcp.innovacxion.yapeapp` |
+| Display hint | `Yape` (compared after trimming and case folding) |
+| Provider / version | `yape` / `yape/v1` |
+| Line 1 | `<masked payer> te envió un pago por S/ <amount>` |
+| Masked payer | one ASCII name-like token `[A-Z][a-z]{2,15}`, one space, then a masked token `[A-Z]\*{2,6}[a-z]?` (e.g. `Cliente S***o`); never captured |
+| Amount | ASCII digits, optional `.` with 1–2 decimals, one optional terminal `.`; strictly positive; `PEN` only; never rounded |
+| Optional line 2 | `Nro. de operación: <reference>`; `<reference>` is 4–40 characters of `[A-Za-z0-9-]`, starting alphanumeric |
+| Optional line 3 | `Código de seguridad: <4–8 ASCII digits>` |
+| Line order and separators | exactly line 1, then optional line 2, then optional line 3; `\n` only |
+
+Line 1 is fully anchored at the start of `text`. A denial sentence, extra prose
+before the phrase, an amount before the phrase, or an unmasked payer is an
+unknown format, never a received payment; only the documented masked payer shape
+above is accepted.
+
+A supported synthetic example, also stored under
+`fixtures/notifications/yape/v1/`:
+
+```text
+Cliente S***o te envió un pago por S/ 25.00.
+Nro. de operación: OP-SYNTH-0001
+Código de seguridad: 424242
+```
+
+The payer text locates the fixed phrase and is never captured, stored, or
+echoed. The security-code line is recognized only so it can be discarded: it is
+never stored, logged, echoed, or used as a reference, so two synthetic payments
+that share a security code still share no reference digest. The reference is
+normalized identically on both channels: surrounding whitespace is trimmed,
+internal whitespace runs collapse to one space, the result is uppercased, then
+hashed; a missing, empty, or whitespace-only reference is `NULL` and is never
+hashed. No other line, label, order, or amount shape is guessed at. A parser
+returns a typed success or a typed rejection carrying a closed reason identifier
+(`unknown_emitter`, `unknown_format`, `malformed_amount`) and no notification
+content, and the ingestion slice will record such a rejection as
+`UNKNOWN_PROVIDER_FORMAT`.
 
 ## 6. CSV statement import contract
 
@@ -755,6 +824,8 @@ Reading the table:
 | Name | State |
 | --- | --- |
 | `import payment_reconciliation` | available now; exposes `__version__` |
+| `payment_reconciliation.domain` | available now; money policy, UTC instants with a separate observed date, the five typed identities, and three independent evidence models |
+| `payment_reconciliation.parsers` | available now; emitter-scoped versioned registry with the synthetic `yape/v1` grammar and explicit rejections; no Plin format is registered |
 | `payment-reconciliation` console script | declared only when `cli.py` exists (CLI slice); a declared entry point that imports a missing module breaks every install |
 | `docs/SPEC.md` | this file |
 
@@ -772,7 +843,7 @@ contract land with the documentation slice.
 | Body is JSON v1; `schema_version` is written as the JSON integer `1`, not a string | the key is required, its type is an envelope check, and the value `1` is a semantics check |
 | Nine keys are always present; `title`, `sender`, `channel_id` are nullable in the collector and may be omitted by `JSONObject` | those three are optional and nullable; canonical form normalizes absent and `null` to `null`, so both hash identically |
 | Text-only notification subset: no images, attachments, or media fields | the twelve documented keys are the entire recognized set; the nine required keys must be present, the three optional keys may be absent or `null`, and any other key is an envelope rejection reported as `unknown_key` |
-| `source` carries the provider package name (for example `com.bcp.innovacxion.yapeapp`) and `source_name` an untrusted label | neither is the transport scope and neither is persisted; they only feed parser resolution, and `provider` is derived from the parser version that matched |
+| `source` carries the emitter application package name (for example `com.bcp.innovacxion.yapeapp`) and `source_name` an untrusted display hint | neither is the transport scope, the payment channel, nor persisted; they only feed parser resolution, and the stored `provider` comes from the grammar version that matched |
 | `Authorization: Bearer <token>` | `PAYRECON_WEBHOOK_TOKEN`, constant-time comparison, `401` with no body on mismatch |
 | `event_id` is stable across retries and the retried body is byte-identical | `delivery_id` is the single derivation in [§2](#2-identities); an identical canonical hash returns `200` |
 | Delivery is confirmed only for JSON `{"status": "accepted", "event_id": "<the same event_id>"}` | exactly that body for both `202` and `200` |
@@ -799,10 +870,10 @@ Example request body (one delivery; retries repeat it byte for byte):
   "occurred_at": "2026-01-15T14:32:07Z",
   "source": "com.bcp.innovacxion.yapeapp",
   "source_name": "Yape",
-  "text": "Pago recibido: S/ 25.00 de Cliente Sintetico",
+  "text": "Cliente S***o te envió un pago por S/ 25.00\nNro. de operación: OP-SYNTH-0001",
   "title": "Yape",
-  "sender": "Yape",
-  "channel_id": "payments"
+  "sender": null,
+  "channel_id": null
 }
 ```
 
@@ -840,8 +911,8 @@ Required response for the collector to consider the delivery delivered:
 | --- | --- | --- |
 | Scaffold, SPEC, attribution, CI | `pyproject.toml`, `uv.lock`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/workflows/ci.yml`, `docs/SPEC.md` | present |
 | Vendored matching engine (money, records, rules, matching, subset search, results, reports) | `src/payment_reconciliation/_tieout/` | present |
-| Domain (money, timestamps, evidence models) | `src/payment_reconciliation/domain/` | planned |
-| Parsers (versioned Yape/Plin, explicit unknown-format rejection) | `src/payment_reconciliation/parsers/` | planned |
+| Domain (money, timestamps, evidence models) | `src/payment_reconciliation/domain/` | present: exact PEN minor units, UTC instants with a separate observed date, five typed identities, independent evidence models |
+| Parsers (versioned Yape/Plin, explicit unknown-format rejection) | `src/payment_reconciliation/parsers/` | present for the synthetic `yape/v1` grammar; no verified Plin emitter format in v0.1, so Plin is rejected explicitly at the registry seam |
 | Storage (schema, transactions, idempotency, counters) | `src/payment_reconciliation/storage/` | planned |
 | Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | planned |
 | Reconciliation (adapter, cohort phases, classifier) | `src/payment_reconciliation/reconciliation/` | planned |
@@ -869,6 +940,7 @@ prose:
 | Normative cohorts | the cohort table is parsed; S1–S8 must carry the expected class and reason code, S1/S2 must show both directions of the 25.00 = 10.00 + 15.00 arithmetic, S3 must be the duplicate-10.00 2×2, S8 must show competing complete member sets, and S4 must be the only settling cohort |
 | Schema | the single SQL DDL block is applied to a temporary SQLite database; identity uniqueness, actual-integer positive amounts, lowercase 64-hex digests with no embedded NUL, provider namespaces, the singleton counter row, reason-code/class/origin congruence, the per-member and per-outcome `MATCHED` limits, and the class restriction on `MATCHED` roles in both relation tables are enforced there |
 | Identity | `observations` must not carry a second copy of the scope or event identity |
+| Parser rules | the synthetic `yape/v1` fixtures are parsed for their exact money and reference, terminal punctuation is accepted, the security code is discarded, and amount-bearing noise is rejected, so [§5.6](#56-versioned-parser-rules-v1) is executed rather than trusted as prose |
 | Outcome vocabulary | the reason-code table must contain exactly the locked codes with their class and origin, and those classes must match the DDL constraint |
 
 `LICENSE` is Apache-2.0 and ships in the built distribution, together with the
@@ -896,6 +968,10 @@ projects read for format compatibility without being dependencies. No external
 - [ ] Currency difference alone is never a contradiction; the same non-empty reference with an incompatible amount or currency is `CONFLICTING_REFERENCE` before any currency partition.
 - [ ] Digests reject an embedded NUL as well as wrong length or non-lowercase-hex characters.
 - [ ] Empty or whitespace-only references are `NULL` on both channels and never hashed.
+- [ ] Parser selection requires an allowlisted emitter package, its validated display hint, and a matching versioned grammar; a display label, `title`, `sender`, `channel_id`, or an amount alone selects nothing.
+- [ ] The synthetic `yape/v1` grammar accepts the documented shape including one optional terminal full stop, and rejects excessive precision without rounding.
+- [ ] A Yape security code is discarded and never used as a reference; two events that share it share no reference digest.
+- [ ] Plin is a channel with per-emitter formats; v0.1 registers none and rejects unsupported emitters explicitly.
 - [ ] Dates reach the vendored engine as explicit real dates (`booked_on`, `observed_on`); instants stay app-owned.
 - [ ] Every `400`/`401`/`413`/`422` writes nothing, and a replay moves telemetry only.
 - [ ] A `409` is recorded once per distinct conflicting hash, stays visible to the CLI and dashboard, and echoes only `delivery_id`.
@@ -907,6 +983,6 @@ projects read for format compatibility without being dependencies. No external
 
 ## Next step
 
-Implement the domain and parser slices against these contracts, then storage and
-ingestion with the locked counters, then the reconciliation phases and their
-normative cohorts, keeping all gates green before each next area.
+Implement the storage and ingestion slices against these contracts, keeping the
+locked counters, then the reconciliation phases and their normative cohorts,
+and keep all gates green before each next area.
