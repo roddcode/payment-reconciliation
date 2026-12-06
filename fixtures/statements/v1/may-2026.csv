@@ -1,0 +1,4 @@
+date,amount,currency,provider,reference,timestamp
+2026-05-01,25.00,PEN,yape,OP-SYNTH-0001,2026-05-01T14:32:07Z
+2026-05-01,10.00,PEN,yape,OP-SYNTH-0002,
+2026-05-02,40.00,PEN,yape,,

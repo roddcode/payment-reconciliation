@@ -12,11 +12,14 @@ This document is normative for v0.1. The repository currently contains the
 scaffold listed in [§12](#12-delivery-plan), the in-package Tieout matching
 core at `src/payment_reconciliation/_tieout/` (tieout 0.1.0 source, Apache-2.0,
 with no external dependency), the domain layer at
-`src/payment_reconciliation/domain/`, and the versioned parsers at
-`src/payment_reconciliation/parsers/`. Storage, ingestion, the reconciliation
-adapter and classifier, and the API/dashboard are planned, not implemented; the
-later sections describe their target contract, and this document makes no claim
-about any branch or release state.
+`src/payment_reconciliation/domain/`, the versioned parsers at
+`src/payment_reconciliation/parsers/`, the SQLite storage layer at
+`src/payment_reconciliation/storage/`, the ingestion pipeline at
+`src/payment_reconciliation/ingestion/`, and the authenticated webhook app at
+`src/payment_reconciliation/api/`. The reconciliation adapter and classifier,
+the dashboard, and the CLI are planned, not implemented; the later sections
+describe their target contract, and this document makes no claim about any
+branch or release state.
 
 The only implemented notification grammar is the synthetic `yape/v1` shape
 documented in [§5.6](#56-versioned-parser-rules-v1). No Plin emitter format is
@@ -179,8 +182,9 @@ candidate, and closeness in time never upgrades it (see
 
 ## 5. Webhook contract
 
-Planned endpoint: `POST /webhooks/android-message487` (ingestion slice). This
-contract is locked before the code exists, and the [AM487 transport
+Implemented endpoint: `POST /webhooks/android-message487`
+(`payment_reconciliation.api.create_app`). This contract is locked by this
+section, and the [AM487 transport
 path](#10-androidmessage487-transport-path) documents the collector side.
 
 ### 5.1 Authentication and limits
@@ -249,7 +253,7 @@ body is never stored.
 | `event_id` | string, `1..128` of `[A-Za-z0-9_.:-]` | required | becomes `source_event_id`, unchanged |
 | `device_id` | string, `1..128` | required | only ever stored as a digest inside the delivery identity and transport scope |
 | `device_code` | string, `1..128` | required | never persisted, never logged |
-| `message_type` | string, `1..32` | required | semantics tier checks it denotes a notification |
+| `message_type` | string, `1..32` | required | semantics tier requires the value `notification` |
 | `occurred_at` | UTC ISO-8601 string | required | stored as `observed_at`, with its reported date component kept as `observed_on` |
 | `source` | string, `1..128` | required | emitter application package name (not the payment channel); input to parser resolution only, never persisted |
 | `source_name` | string, `1..64` | required | untrusted display hint, validated against the emitter allowlist after trim/case-fold; input to parser resolution only, never persisted |
@@ -263,7 +267,7 @@ Validation happens in two tiers, so a rejection is never ambiguous:
 | Tier | Checks | Result |
 | --- | --- | --- |
 | Envelope (wire shape) | JSON object; no unknown keys; the nine required keys present; declared types and bounds honoured, including non-empty `text`; `occurred_at` parses as a UTC instant | `422`, nothing persisted, no counter moves |
-| Semantics (content) | `schema_version` value is `1`, `message_type` denotes a notification, `source`/`source_name` resolve to a known parser family, `text` matches a known parser version | authenticated delivery persisted with a `CONTRADICTORY` ingestion exception (`MALFORMED_PAYLOAD` / `UNKNOWN_PROVIDER_FORMAT`), acknowledged `202` |
+| Semantics (content) | `schema_version` value is `1`, `message_type` is `notification`, `source`/`source_name` resolve to a known parser family, `text` matches a known parser version | authenticated delivery persisted with a `CONTRADICTORY` ingestion exception (`MALFORMED_PAYLOAD` / `UNKNOWN_PROVIDER_FORMAT`), acknowledged `202` |
 
 Both tiers are strict: the payload model has no free-form extension point, and
 an unknown provider is never coerced into a guess.
@@ -826,6 +830,9 @@ Reading the table:
 | `import payment_reconciliation` | available now; exposes `__version__` |
 | `payment_reconciliation.domain` | available now; money policy, UTC instants with a separate observed date, the five typed identities, and three independent evidence models |
 | `payment_reconciliation.parsers` | available now; emitter-scoped versioned registry with the synthetic `yape/v1` grammar and explicit rejections; no Plin format is registered |
+| `payment_reconciliation.storage` | available now; the locked schema as package source, WAL connections with the locked pragmas, one `BEGIN IMMEDIATE` per write, idempotent delivery and statement writes, deterministic reads |
+| `payment_reconciliation.ingestion` | available now; strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, and the atomic CSV statement importer |
+| `payment_reconciliation.api` | available now for the authenticated webhook (`create_app`); the dashboard is planned |
 | `payment-reconciliation` console script | declared only when `cli.py` exists (CLI slice); a declared entry point that imports a missing module breaks every install |
 | `docs/SPEC.md` | this file |
 
@@ -913,10 +920,10 @@ Required response for the collector to consider the delivery delivered:
 | Vendored matching engine (money, records, rules, matching, subset search, results, reports) | `src/payment_reconciliation/_tieout/` | present |
 | Domain (money, timestamps, evidence models) | `src/payment_reconciliation/domain/` | present: exact PEN minor units, UTC instants with a separate observed date, five typed identities, independent evidence models |
 | Parsers (versioned Yape/Plin, explicit unknown-format rejection) | `src/payment_reconciliation/parsers/` | present for the synthetic `yape/v1` grammar; no verified Plin emitter format in v0.1, so Plin is rejected explicitly at the registry seam |
-| Storage (schema, transactions, idempotency, counters) | `src/payment_reconciliation/storage/` | planned |
-| Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | planned |
+| Storage (schema, transactions, idempotency, counters) | `src/payment_reconciliation/storage/` | present: locked schema constant, WAL and per-connection pragmas, one `BEGIN IMMEDIATE` per write, counters in the same transaction as evidence |
+| Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | present: strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, idempotent CSV importer |
 | Reconciliation (adapter, cohort phases, classifier) | `src/payment_reconciliation/reconciliation/` | planned |
-| API and dashboard | `src/payment_reconciliation/api/` | planned |
+| API and dashboard | `src/payment_reconciliation/api/` | webhook present (`create_app`); dashboard planned |
 | CLI, examples, architecture/limits docs | `src/payment_reconciliation/cli.py`, `examples/`, `docs/` | planned |
 
 ## 13. Verification and attribution
@@ -938,7 +945,7 @@ prose:
 | Wire example | the JSON block is parsed; `schema_version` must be the integer `1`; the example must show all twelve documented keys; `occurred_at` must parse as a UTC instant |
 | Ack example | the accepted response must name the same `event_id` as the request example |
 | Normative cohorts | the cohort table is parsed; S1–S8 must carry the expected class and reason code, S1/S2 must show both directions of the 25.00 = 10.00 + 15.00 arithmetic, S3 must be the duplicate-10.00 2×2, S8 must show competing complete member sets, and S4 must be the only settling cohort |
-| Schema | the single SQL DDL block is applied to a temporary SQLite database; identity uniqueness, actual-integer positive amounts, lowercase 64-hex digests with no embedded NUL, provider namespaces, the singleton counter row, reason-code/class/origin congruence, the per-member and per-outcome `MATCHED` limits, and the class restriction on `MATCHED` roles in both relation tables are enforced there |
+| Schema | the single SQL DDL block is applied to a temporary SQLite database; identity uniqueness, actual-integer positive amounts, lowercase 64-hex digests with no embedded NUL, provider namespaces, the singleton counter row, reason-code/class/origin congruence, the per-member and per-outcome `MATCHED` limits, and the class restriction on `MATCHED` roles in both relation tables are enforced there. The package ships the same block as `payment_reconciliation.storage.SCHEMA_SQL`; a parity test proves it is byte-identical to this section, so the installed package never reads repository documentation at runtime |
 | Identity | `observations` must not carry a second copy of the scope or event identity |
 | Parser rules | the synthetic `yape/v1` fixtures are parsed for their exact money and reference, terminal punctuation is accepted, the security code is discarded, and amount-bearing noise is rejected, so [§5.6](#56-versioned-parser-rules-v1) is executed rather than trusted as prose |
 | Outcome vocabulary | the reason-code table must contain exactly the locked codes with their class and origin, and those classes must match the DDL constraint |
@@ -948,8 +955,10 @@ vendored engine's Apache-2.0 `LICENSE`. `THIRD_PARTY_NOTICES.md` records exact
 versions, licenses, and provenance for every third-party component: the vendored
 engine (tieout 0.1.0, commit `d0d9d9b2d3eeea2469f3db427fb41b38ea6a4067`, with
 per-module and per-test local deltas), runtime dependencies (FastAPI, Pydantic,
-Typer, Rich), development tools (pytest, Hypothesis, ruff, mypy), and the
-projects read for format compatibility without being dependencies. No external
+Typer, Rich), development tools (pytest, Hypothesis, httpx, ruff, mypy), the
+projects read for format compatibility without being dependencies, the strict CSV
+reader functions adapted from the tieout connector, and the MIT-licensed
+webhook-idempotency-demo pattern and repeat-delivery test baseline. No external
 `tieout` distribution is installed, declared, or imported.
 
 ## Checklist
@@ -974,6 +983,9 @@ projects read for format compatibility without being dependencies. No external
 - [ ] Plin is a channel with per-emitter formats; v0.1 registers none and rejects unsupported emitters explicitly.
 - [ ] Dates reach the vendored engine as explicit real dates (`booked_on`, `observed_on`); instants stay app-owned.
 - [ ] Every `400`/`401`/`413`/`422` writes nothing, and a replay moves telemetry only.
+- [ ] Re-importing exact statement bytes inserts no rows, two identical rows stay two transactions, and one bad row rejects the whole file.
+- [ ] 100 concurrent identical authenticated deliveries persist one observation and 99 replays under real SQLite connections.
+- [ ] The shipped schema constant is byte-identical to the DDL block in [§7](#7-sqlite-schema).
 - [ ] A `409` is recorded once per distinct conflicting hash, stays visible to the CLI and dashboard, and echoes only `delivery_id`.
 - [ ] A `422` reports fixed identifiers only, never a submitted key, value, or notification text.
 - [ ] A reconciliation run replaces only its own outcomes; ingestion exceptions survive across runs.
@@ -983,6 +995,6 @@ projects read for format compatibility without being dependencies. No external
 
 ## Next step
 
-Implement the storage and ingestion slices against these contracts, keeping the
-locked counters, then the reconciliation phases and their normative cohorts,
-and keep all gates green before each next area.
+Implement the reconciliation phases and their normative cohorts against the
+stored observations and statement rows, keeping the locked counters and every
+gate green before the CLI, example, and dashboard work.

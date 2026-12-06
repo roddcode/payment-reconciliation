@@ -727,3 +727,46 @@ def test_spec_ddl_requires_reason_codes_to_agree_with_class_and_origin(
             delivery_id=None if origin == "reconciliation" else "dlv_1",
         )
     assert _count(db, "outcomes") == len(valid)
+
+
+# --- storage and ingestion packaging ----------------------------------------
+
+
+def test_storage_and_ingestion_are_public_import_surfaces() -> None:
+    """The installed package ships the schema and the pipeline, not repo docs."""
+    storage = importlib.import_module("payment_reconciliation.storage")
+    ingestion = importlib.import_module("payment_reconciliation.ingestion")
+    api = importlib.import_module("payment_reconciliation.api")
+
+    schema = getattr(storage, "SCHEMA_SQL")
+    assert isinstance(schema, str)
+    assert schema.lstrip().startswith("CREATE TABLE deliveries")
+    assert "CREATE TABLE webhook_stats" in schema
+    assert callable(storage.Database)
+    assert callable(ingestion.import_statement)
+    assert callable(ingestion.validate_envelope)
+    assert callable(api.create_app)
+
+
+def test_runtime_packages_never_read_repository_documentation() -> None:
+    """The schema is package source; a runtime docs/SPEC.md read would break installs."""
+    package = importlib.import_module("payment_reconciliation")
+    assert package.__file__ is not None
+    package_root = Path(package.__file__).parent
+    sources = sorted(
+        path
+        for name in ("storage", "ingestion", "api")
+        for path in (package_root / name).glob("*.py")
+    )
+    assert {path.parent.name for path in sources} == {"storage", "ingestion", "api"}
+    for path in sources:
+        text = path.read_text(encoding="utf-8")
+        for forbidden in ("read_text(", "open(", "Path(__file__)"):
+            assert forbidden not in text, f"{path} must not read repository files at runtime"
+
+
+def test_wheel_data_files_stay_within_the_package() -> None:
+    """No build configuration asks for repository documentation to be installed."""
+    manifest = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "packages = [\"src/payment_reconciliation\"]" in manifest
+    assert "docs/SPEC.md" not in manifest

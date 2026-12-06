@@ -46,7 +46,7 @@ commit. All paths are relative to `src/payment_reconciliation/_tieout/`.
 | `src/tieout/spec.py` | `spec.py` | adapted: package-relative import; YAML file loading (`load_spec`, `_StrictLoader`) removed together with the PyYAML dependency — `parse_spec` validates data the caller has already loaded |
 | `src/tieout/__init__.py` | `__init__.py` | adapted: package docstring and `__all__` without `load_spec` |
 | `src/tieout/cli.py` | — | not vendored: this project owns its own command-line interface |
-| `src/tieout/connectors/{__init__,csv,stripe,camt}.py` | — | not vendored: Stripe payouts and CAMT.053 statements are outside the approved contract, and the generic CSV reader would be a second statement importer beside the locked one; vendoring them would also add `defusedxml` and `click` |
+| `src/tieout/connectors/{__init__,csv,stripe,camt}.py` | — | not vendored: Stripe payouts and CAMT.053 statements are outside the approved contract, and the generic CSV connector (column mapping, external/content ids, signed amounts, row exclusions) is not this project's statement contract; vendoring it would also add `defusedxml` and `click`. Its strict reader primitives (`check_header`, `iter_rows`) were adapted into `src/payment_reconciliation/ingestion/csv_statement.py` with a local-change notice (see below) |
 | `src/tieout/py.typed` | — | not vendored: the distribution does not yet advertise PEP 561 typing |
 
 No matching, money, record, classification, or reporting behavior was changed by
@@ -68,6 +68,50 @@ The upstream suite travels with the vendored source, with imports rewritten to
 | `tests/test_guarantees.py` | `test_guarantees.py` | imports only, minus the connector-dependent cases: generic CSV shape safety, Stripe timezone and date-column handling, CAMT.053 balances/reversals/stable ids, and the `validate_spec` field cross-check |
 | `tests/test_connectors.py` | — | not vendored: the connectors are not vendored |
 | `tests/test_cli.py` | — | not vendored: the upstream CLI is not vendored |
+
+## Adapted source: tieout generic CSV reader (Apache-2.0)
+
+| Item | Value |
+| --- | --- |
+| Upstream | tieout 0.1.0, `src/tieout/connectors/csv.py`, commit `d0d9d9b2d3eeea2469f3db427fb41b38ea6a4067` (read from the repository audit ref `refs/payrecon/upstream/tieout/v0.1.0`) |
+| License | Apache-2.0 |
+| Adapted functions | `check_header` (duplicate-header refusal) and `iter_rows` (strict `csv` reader with an exact field count per row) |
+| Adapted into | `src/payment_reconciliation/ingestion/csv_statement.py` |
+| Local changes (§4(b)) | The generic column-mapping connector is not vendored; the reader is narrowed to the fixed statement contract in `docs/SPEC.md` §6. Header names are compared case-insensitively after a BOM-tolerant UTF-8 decode. Diagnostics report only a closed reason code and the 1-based data row, never a path, a column name, or a cell value. Blank-row skipping, external/content ids, signed amounts, exclusion lists, and row deduplication are deliberately absent: a statement row's identity is its exact file plus its 1-based data row, and identical rows are legitimate payments. |
+
+The connector itself, its options model, its record-id assignment, and its exclusion behaviour are not part of this package.
+
+## Adapted pattern and test baseline: webhook-idempotency-demo (MIT)
+
+| Item | Value |
+| --- | --- |
+| Upstream | <https://github.com/SuperRedHat/webhook-idempotency-demo>, commit `7d9b32c487b697e0553d36c98dcea573f2592ab6` |
+| License | MIT (the audited `LICENSE` is the complete grant below) |
+| Copyright | `Copyright (c) 2026` exactly as published; the audited licence names no holder |
+| Adapted | `webhook_idempotency/engine.py:185-203`'s single-transaction resolve-then-ack shape informed the `BEGIN IMMEDIATE` write path in `src/payment_reconciliation/storage/database.py`. The repeated-identical-delivery baseline in `tests/test_exactly_once.py::test_explicit_redelivery_of_same_event_is_idempotent` informed our repeat-delivery test. The 100-concurrent authenticated HTTP test is our own extension of that baseline over independent connections and transactions; it is not an upstream test, whose loop is sequential. |
+| Not used | The upstream HMAC flow, inbox/outbox tables, worker, dead-letter queue, and raw-body persistence; those do not satisfy the PayRecon contract, which is one local SQLite transaction with explicit payload-hash conflict detection, `BEGIN IMMEDIATE`, a busy timeout, and no stored body. |
+
+MIT License
+
+Copyright (c) 2026
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## Runtime dependencies
 
@@ -92,6 +136,7 @@ part of the shipped runtime.
 | --- | --- | --- | --- |
 | [pytest](https://github.com/pytest-dev/pytest) | 8.4.2 | MIT | Test runner |
 | [hypothesis](https://github.com/HypothesisWorks/hypothesis) | 6.170.29 | MPL-2.0 | Property-based tests |
+| [httpx](https://github.com/encode/httpx) | 0.29.0 | BSD-3-Clause | ASGI test client for the real webhook app |
 | [ruff](https://github.com/astral-sh/ruff) | 0.17.6 | MIT | Linter and formatter (includes the `DTZ` timezone rules) |
 | [mypy](https://github.com/python/mypy) | 1.20.2 | MIT | Static type checker (`--strict`) |
 
