@@ -25,7 +25,7 @@ import os
 from typing import Final
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from .. import __version__
 from ..ingestion import (
@@ -36,6 +36,7 @@ from ..ingestion import (
 )
 from ..parsers import DEFAULT_REGISTRY, ParserRegistry
 from ..storage import Database, DeliveryDisposition
+from .dashboard import build_dashboard_snapshot, render_dashboard_html
 
 WEBHOOK_PATH: Final = "/webhooks/android-message487"
 WEBHOOK_TOKEN_ENV: Final = "PAYRECON_WEBHOOK_TOKEN"
@@ -44,7 +45,10 @@ _logger = logging.getLogger(__name__)
 
 
 def create_app(
-    database: Database, *, registry: ParserRegistry = DEFAULT_REGISTRY
+    database: Database,
+    *,
+    registry: ParserRegistry = DEFAULT_REGISTRY,
+    demo_mode: bool = False,
 ) -> FastAPI:
     """Build the ASGI app, or refuse to start when the token is not configured."""
     token = os.environ.get(WEBHOOK_TOKEN_ENV, "")
@@ -53,6 +57,39 @@ def create_app(
     database.initialize()
     ingestor = WebhookIngestor(database, registry=registry)
     app = FastAPI(title="payment-reconciliation", version=__version__)
+
+    @app.get("/health")
+    async def health() -> JSONResponse:
+        return JSONResponse({"status": "ok", "version": __version__})
+
+    @app.get("/api/summary")
+    async def api_summary() -> JSONResponse:
+        snapshot = build_dashboard_snapshot(database)
+        return JSONResponse(
+            {
+                "version": snapshot["version"],
+                "engine": snapshot["engine"],
+                "webhook_stats": snapshot["webhook_stats"],
+                "evidence_counts": snapshot["evidence_counts"],
+                "totals": snapshot["totals"],
+                "counts_by_class": snapshot["counts_by_class"],
+            }
+        )
+
+    @app.get("/api/outcomes")
+    async def api_outcomes() -> JSONResponse:
+        snapshot = build_dashboard_snapshot(database)
+        return JSONResponse(
+            {
+                "reconciliation_outcomes": snapshot["reconciliation_outcomes"],
+                "ingestion_exceptions": snapshot["ingestion_exceptions"],
+            }
+        )
+
+    @app.get("/", response_class=HTMLResponse)
+    async def dashboard() -> HTMLResponse:
+        snapshot = build_dashboard_snapshot(database)
+        return HTMLResponse(render_dashboard_html(snapshot, demo_mode=demo_mode))
 
     @app.post(WEBHOOK_PATH)
     async def android_message487(request: Request) -> Response:

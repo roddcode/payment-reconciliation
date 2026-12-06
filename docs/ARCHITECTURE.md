@@ -1,0 +1,64 @@
+# Architecture (v0.1)
+
+`payment-reconciliation` is built around one invariant: **a payment notification is not a payment**.
+Notification observations and independent financial statement rows stay separated in storage and
+are correlated deterministically without any LLM in the runtime.
+
+## Component overview
+
+```mermaid
+flowchart LR
+    Collector["AndroidMessage487 Webhook\n(POST /webhooks/android-message487)"] --> Ingestion["ingestion/\nEnvelope · Hash · Parsers"]
+    CSV["Independent CSV Statement\n(import-csv)"] --> Ingestion
+    Ingestion --> SQLite["storage/\nSQLite WAL · BEGIN IMMEDIATE"]
+    SQLite --> Recon["reconciliation/\n6-Phase Classifier"]
+    Recon --> Adapter["tieout_adapter.py\n(Date-only boundary)"]
+    Adapter --> Tieout["_tieout/\nVendored tieout 0.1.0"]
+    SQLite --> API["api/\nLive HTML Dashboard + JSON API"]
+    SQLite --> CLI["cli.py\ndemo · serve · import-csv · reconcile · export"]
+```
+
+## Five distinct identities
+
+The five domain identities never collapse into one another:
+
+| Identity | Scope | Derivation |
+| --- | --- | --- |
+| `delivery_id` | One logical webhook delivery, stable across retries | `"dlv_" + sha256("v1\x1f" + device_digest + "\x1f" + source_event_id)[:32]` |
+| `source_event_id` | Opaque event ID as observed on the device | Supplied by collector (`1..128` chars) |
+| `observation_id` | One persisted parsed notification observation | `"obs_" + sha256(delivery_id)[:32]` |
+| `transaction_id` | One financial movement from a statement CSV row | `"txn_" + sha256(statement_id + ":" + row_number)[:32]` |
+| `obligation_id` | Optional commercial sale/invoice (independent dimension) | Caller-supplied (`1..64` chars) |
+
+## Six-phase deterministic reconciliation
+
+1. **Scope & time cohorts:** Observations and statement rows are grouped by provider scope and
+   time compatibility (intraday window when both instants exist, otherwise exact calendar date
+   `observed_on == booked_on`). Amounts and currencies never pre-filter cohorts. Shared references
+   with an unknown statement provider scope are isolated as `SCOPE_UNKNOWN`.
+2. **Reference conflicts (before currency partitioning):** A shared non-empty reference in a known
+   scope carrying an incompatible amount or currency becomes `CONTRADICTORY` / `CONFLICTING_REFERENCE`.
+3. **Currency partitioning:** Remaining cohort members are split strictly by ISO 4217 currency.
+4. **1:1 reference settlement:** Unique mutual shared references with exact amount, currency, and
+   admissible time settle as `UNAMBIGUOUS_MATCH` / `MATCHED_REFERENCE` (`role = MATCHED`).
+5. **Group arithmetic via `_tieout`:** Remaining members are evaluated for 1:1, 1:N, and N:1
+   exact minor-unit sums. A single complete balanced member set is `AGGREGATE_AMBIGUOUS` /
+   `AGGREGATE_TOTALS_MATCH` (`role = MEMBER`, never individually paired). Competing complete sets,
+   partial assignments, or budget exhaustion become `UNMATCHED` / `SUBSET_EXHAUSTED`.
+6. **Unmatched:** Remaining observations become `NO_FINANCIAL_BACKING` or `NO_CANDIDATE_IN_WINDOW`;
+   remaining statement rows become `NO_NOTIFICATION`.
+
+## Concurrency, isolation, and privacy
+
+- **Single-writer transactions:** Every write path (webhook delivery, CSV import, reconciliation
+  run) executes inside one SQLite `BEGIN IMMEDIATE` transaction in WAL mode. Concurrent deliveries
+  and concurrent reconciliation runs serialize cleanly without stale overwrites.
+- **Scoped/period replacement:** Reconciling a specific `provider` or date range replaces only
+  `origin = 'reconciliation'` outcomes belonging to examined members, leaving other scopes,
+  periods, and `origin = 'ingestion'` exceptions intact.
+- **Zero-PII storage:** Raw notification text, sender names, device codes, clear-text references,
+  Yape security codes, and bearer tokens are never stored in SQLite or emitted in logs, API
+  responses, or the HTML dashboard.
+
+For the full normative specification (schema DDL, wire contract, normative cohorts S1–S8), see
+[`docs/SPEC.md`](SPEC.md).

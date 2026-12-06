@@ -33,14 +33,17 @@ from .database import (
     StoredOutcome,
     WebhookStats,
     read_observations,
+    read_observations_from_connection,
     read_outcomes,
     read_scoped_transactions,
+    read_scoped_transactions_from_connection,
     read_statements,
     read_transactions,
     read_webhook_stats,
     record_delivery,
     record_statement,
     replace_reconciliation_outcomes,
+    replace_reconciliation_outcomes_in_connection,
 )
 from .schema import SCHEMA_SQL
 
@@ -61,12 +64,15 @@ __all__ = [
     "StoredOutcome",
     "WebhookStats",
     "read_observations",
+    "read_observations_from_connection",
     "read_outcomes",
     "read_scoped_transactions",
+    "read_scoped_transactions_from_connection",
     "read_statements",
     "read_transactions",
     "read_webhook_stats",
     "record_delivery",
     "record_statement",
     "replace_reconciliation_outcomes",
+    "replace_reconciliation_outcomes_in_connection",
 ]

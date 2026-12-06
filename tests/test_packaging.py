@@ -49,9 +49,14 @@ def test_vendored_engine_imports_without_a_console_script() -> None:
     assert callable(engine.reconcile)
 
 
-def test_no_console_script_is_declared_before_the_cli_exists() -> None:
-    scripts = {entry.name for entry in importlib.metadata.entry_points(group="console_scripts")}
-    assert DISTRIBUTION not in scripts
+def test_console_script_is_declared_and_resolves() -> None:
+    entries = {
+        entry.name: entry
+        for entry in importlib.metadata.entry_points(group="console_scripts")
+    }
+    assert DISTRIBUTION in entries
+    assert entries[DISTRIBUTION].value == "payment_reconciliation.cli:main"
+    assert callable(entries[DISTRIBUTION].load())
 
 
 def test_license_and_third_party_notices_are_present() -> None:

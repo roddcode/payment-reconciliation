@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from ..domain import (
     FinancialTransaction,
@@ -36,9 +36,9 @@ from ..domain import (
 from ..storage import (
     Database,
     ReconciliationOutcomeWrite,
-    read_observations,
-    read_scoped_transactions,
-    replace_reconciliation_outcomes,
+    read_observations_from_connection,
+    read_scoped_transactions_from_connection,
+    replace_reconciliation_outcomes_in_connection,
 )
 from .models import (
     REASON_CLASS_MAP,
@@ -482,37 +482,72 @@ def reconcile_database(
     *,
     config: ReconciliationConfig | None = None,
     executed_at: datetime | None = None,
+    provider: Provider | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
 ) -> ReconciliationRunResult:
-    """Reconcile all stored evidence and atomically replace reconciliation outcomes.
+    """Reconcile stored evidence and atomically replace reconciliation outcomes.
 
-    ``origin = 'ingestion'`` outcomes are untouched across runs.
+    Reading evidence and replacing outcomes occur inside a single
+    ``BEGIN IMMEDIATE`` transaction so concurrent webhook deliveries, CSV
+    imports, and simultaneous reconciliation runs serialize on SQLite's write
+    lock and never commit stale outcomes.
+
+    When ``provider``, ``date_from``, or ``date_to`` is specified, only the
+    matching slice of evidence is examined and only reconciliation outcomes
+    touching those examined members are replaced; outcomes for other scopes
+    and periods remain untouched. ``origin = 'ingestion'`` outcomes are never
+    modified.
     """
-    observations = read_observations(database)
-    scoped_rows = read_scoped_transactions(database)
-    scoped_transactions = tuple(
-        ScopedTransaction(transaction=txn, provider=provider)
-        for txn, provider in scoped_rows
-    )
-    run_result = reconcile_evidence(
-        observations,
-        scoped_transactions,
-        config=config,
-        executed_at=executed_at,
-    )
-    writes = tuple(
-        ReconciliationOutcomeWrite(
-            outcome_id=outcome.outcome_id,
-            outcome_class=outcome.outcome_class.value,
-            reason_code=outcome.reason_code.value,
-            explanation=outcome.explanation,
-            role=outcome.role.value,
-            observation_ids=outcome.observation_ids,
-            transaction_ids=outcome.transaction_ids,
-            created_at=run_result.executed_at,
+    is_scoped = provider is not None or date_from is not None or date_to is not None
+
+    with database.transaction() as connection:
+        observations = read_observations_from_connection(connection)
+        scoped_rows = read_scoped_transactions_from_connection(connection)
+
+        filtered_obs = [
+            obs
+            for obs in observations
+            if (provider is None or obs.provider is provider)
+            and (date_from is None or obs.observed_on >= date_from)
+            and (date_to is None or obs.observed_on <= date_to)
+        ]
+        filtered_txns = [
+            ScopedTransaction(transaction=txn, provider=txn_provider)
+            for txn, txn_provider in scoped_rows
+            if (provider is None or txn_provider is provider)
+            and (date_from is None or txn.booked_on >= date_from)
+            and (date_to is None or txn.booked_on <= date_to)
+        ]
+
+        run_result = reconcile_evidence(
+            filtered_obs,
+            filtered_txns,
+            config=config,
+            executed_at=executed_at,
         )
-        for outcome in run_result.outcomes
-    )
-    replace_reconciliation_outcomes(database, writes)
+        writes = tuple(
+            ReconciliationOutcomeWrite(
+                outcome_id=outcome.outcome_id,
+                outcome_class=outcome.outcome_class.value,
+                reason_code=outcome.reason_code.value,
+                explanation=outcome.explanation,
+                role=outcome.role.value,
+                observation_ids=outcome.observation_ids,
+                transaction_ids=outcome.transaction_ids,
+                created_at=run_result.executed_at,
+            )
+            for outcome in run_result.outcomes
+        )
+        if is_scoped:
+            replace_reconciliation_outcomes_in_connection(
+                connection,
+                writes,
+                examined_observation_ids=[o.observation_id for o in filtered_obs],
+                examined_transaction_ids=[t.transaction.transaction_id for t in filtered_txns],
+            )
+        else:
+            replace_reconciliation_outcomes_in_connection(connection, writes)
     return run_result
 
 

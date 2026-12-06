@@ -6,8 +6,7 @@ build-backend = "hatchling.build"
 name = "payment-reconciliation"
 version = "0.1.0"
 description = "Deterministic, evidence-first payment notification ingestion and financial reconciliation."
-# `readme` is intentionally absent until the README slice lands; declaring a
-# missing README would break builds.
+readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 # Both the project licence and the licence of the vendored `_tieout` source ship
@@ -25,7 +24,11 @@ dependencies = [
   "pydantic>=2.9,<3",
   "rich>=13.9,<15",
   "typer>=0.12.3,<1",
+  "uvicorn>=0.32,<1",
 ]
+
+[project.scripts]
+payment-reconciliation = "payment_reconciliation.cli:main"
 
 [dependency-groups]
 dev = [

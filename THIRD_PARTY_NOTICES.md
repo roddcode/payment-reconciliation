@@ -123,6 +123,7 @@ Pinned in `pyproject.toml`, resolved exactly in `uv.lock`.
 | [pydantic](https://github.com/pydantic/pydantic) | 2.14.4 | MIT | Strict request/parser validation, and the vendored spec/rule models |
 | [typer](https://github.com/fastapi/typer) | 0.29.3 | MIT | Command-line interface |
 | [rich](https://github.com/Textualize/rich) | 14.3.4 | MIT | Terminal output |
+| [uvicorn](https://github.com/encode/uvicorn) | 0.55.0 | BSD-3-Clause | ASGI server for the webhook and live dashboard |
 
 License values were read from each installed distribution's metadata
 (`License-Expression` / `License` classifiers) at the locked versions above.

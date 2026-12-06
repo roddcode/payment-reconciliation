@@ -537,13 +537,14 @@ def read_statements(database: Database) -> tuple[StatementRecord, ...]:
     )
 
 
-def read_observations(database: Database) -> tuple[NotificationObservation, ...]:
-    with database.connection() as connection:
-        rows = connection.execute(
-            "SELECT observation_id, delivery_id, provider, parser_version, amount_minor,"
-            " currency, reference_sha256, source_timestamp, observed_on, observed_at,"
-            " received_at FROM observations ORDER BY observed_at, observation_id"
-        ).fetchall()
+def read_observations_from_connection(
+    connection: sqlite3.Connection,
+) -> tuple[NotificationObservation, ...]:
+    rows = connection.execute(
+        "SELECT observation_id, delivery_id, provider, parser_version, amount_minor,"
+        " currency, reference_sha256, source_timestamp, observed_on, observed_at,"
+        " received_at FROM observations ORDER BY observed_at, observation_id"
+    ).fetchall()
     return tuple(
         NotificationObservation(
             observation_id=cast(ObservationId, row[0]),
@@ -559,6 +560,11 @@ def read_observations(database: Database) -> tuple[NotificationObservation, ...]
         )
         for row in rows
     )
+
+
+def read_observations(database: Database) -> tuple[NotificationObservation, ...]:
+    with database.connection() as connection:
+        return read_observations_from_connection(connection)
 
 
 def read_transactions(database: Database) -> tuple[FinancialTransaction, ...]:
@@ -582,18 +588,16 @@ def read_transactions(database: Database) -> tuple[FinancialTransaction, ...]:
     )
 
 
-def read_scoped_transactions(
-    database: Database,
+def read_scoped_transactions_from_connection(
+    connection: sqlite3.Connection,
 ) -> tuple[tuple[FinancialTransaction, Provider | None], ...]:
-    """Read every stored transaction paired with its statement's provider scope."""
-    with database.connection() as connection:
-        rows = connection.execute(
-            "SELECT t.transaction_id, t.statement_id, t.row_number, t.amount_minor,"
-            " t.currency, t.booked_on, t.reference_sha256, t.source_timestamp, s.provider"
-            " FROM transactions AS t"
-            " INNER JOIN statements AS s ON s.statement_id = t.statement_id"
-            " ORDER BY t.statement_id, t.row_number"
-        ).fetchall()
+    rows = connection.execute(
+        "SELECT t.transaction_id, t.statement_id, t.row_number, t.amount_minor,"
+        " t.currency, t.booked_on, t.reference_sha256, t.source_timestamp, s.provider"
+        " FROM transactions AS t"
+        " INNER JOIN statements AS s ON s.statement_id = t.statement_id"
+        " ORDER BY t.statement_id, t.row_number"
+    ).fetchall()
     return tuple(
         (
             FinancialTransaction(
@@ -609,6 +613,14 @@ def read_scoped_transactions(
         )
         for row in rows
     )
+
+
+def read_scoped_transactions(
+    database: Database,
+) -> tuple[tuple[FinancialTransaction, Provider | None], ...]:
+    """Read every stored transaction paired with its statement's provider scope."""
+    with database.connection() as connection:
+        return read_scoped_transactions_from_connection(connection)
 
 
 # --- reconciliation outcome persistence & reads ------------------------------
@@ -651,51 +663,103 @@ class StoredOutcome:
     role: str | None
 
 
+def replace_reconciliation_outcomes_in_connection(
+    connection: sqlite3.Connection,
+    outcomes: Sequence[ReconciliationOutcomeWrite],
+    *,
+    examined_observation_ids: Sequence[ObservationId] | None = None,
+    examined_transaction_ids: Sequence[TransactionId] | None = None,
+) -> None:
+    """Replace ``origin = 'reconciliation'`` outcomes inside an open transaction.
+
+    When ``examined_observation_ids`` or ``examined_transaction_ids`` is given
+    (a scoped/period run), only reconciliation outcomes referencing those
+    examined members are replaced; outcomes for other scopes or periods remain
+    untouched. ``origin = 'ingestion'`` rows are never modified or deleted.
+    """
+    if examined_observation_ids is None and examined_transaction_ids is None:
+        connection.execute("DELETE FROM outcomes WHERE origin = 'reconciliation'")
+    else:
+        affected_ids: set[str] = set()
+        obs_ids = tuple(examined_observation_ids or ())
+        txn_ids = tuple(examined_transaction_ids or ())
+        if obs_ids:
+            placeholders = ",".join("?" for _ in obs_ids)
+            rows = connection.execute(
+                f"SELECT DISTINCT oo.outcome_id FROM outcome_observations AS oo"
+                f" INNER JOIN outcomes AS o ON o.outcome_id = oo.outcome_id"
+                f" WHERE o.origin = 'reconciliation' AND oo.observation_id IN ({placeholders})",
+                obs_ids,
+            ).fetchall()
+            affected_ids.update(cast("str", row[0]) for row in rows)
+        if txn_ids:
+            placeholders = ",".join("?" for _ in txn_ids)
+            rows = connection.execute(
+                f"SELECT DISTINCT ot.outcome_id FROM outcome_transactions AS ot"
+                f" INNER JOIN outcomes AS o ON o.outcome_id = ot.outcome_id"
+                f" WHERE o.origin = 'reconciliation' AND ot.transaction_id IN ({placeholders})",
+                txn_ids,
+            ).fetchall()
+            affected_ids.update(cast("str", row[0]) for row in rows)
+        if affected_ids:
+            ordered = tuple(sorted(affected_ids))
+            placeholders = ",".join("?" for _ in ordered)
+            connection.execute(
+                f"DELETE FROM outcomes WHERE origin = 'reconciliation'"
+                f" AND outcome_id IN ({placeholders})",
+                ordered,
+            )
+
+    for outcome in outcomes:
+        connection.execute(
+            "INSERT INTO outcomes (outcome_id, origin, outcome_class, reason_code,"
+            " explanation, delivery_id, created_at)"
+            " VALUES (?, 'reconciliation', ?, ?, ?, NULL, ?)",
+            (
+                outcome.outcome_id,
+                outcome.outcome_class,
+                outcome.reason_code,
+                outcome.explanation,
+                format_utc(outcome.created_at),
+            ),
+        )
+        if outcome.observation_ids:
+            connection.executemany(
+                "INSERT INTO outcome_observations"
+                " (outcome_id, observation_id, outcome_class, role)"
+                " VALUES (?, ?, ?, ?)",
+                [
+                    (outcome.outcome_id, obs_id, outcome.outcome_class, outcome.role)
+                    for obs_id in outcome.observation_ids
+                ],
+            )
+        if outcome.transaction_ids:
+            connection.executemany(
+                "INSERT INTO outcome_transactions"
+                " (outcome_id, transaction_id, outcome_class, role)"
+                " VALUES (?, ?, ?, ?)",
+                [
+                    (outcome.outcome_id, txn_id, outcome.outcome_class, outcome.role)
+                    for txn_id in outcome.transaction_ids
+                ],
+            )
+
+
 def replace_reconciliation_outcomes(
     database: Database,
     outcomes: Sequence[ReconciliationOutcomeWrite],
+    *,
+    examined_observation_ids: Sequence[ObservationId] | None = None,
+    examined_transaction_ids: Sequence[TransactionId] | None = None,
 ) -> None:
-    """Atomically replace all ``origin = 'reconciliation'`` outcomes in one transaction.
-
-    ``origin = 'ingestion'`` rows are never modified or deleted. Any constraint
-    failure rolls the entire run back so a partially classified view is never
-    visible.
-    """
+    """Atomically replace ``origin = 'reconciliation'`` outcomes in one transaction."""
     with database.transaction() as connection:
-        connection.execute("DELETE FROM outcomes WHERE origin = 'reconciliation'")
-        for outcome in outcomes:
-            connection.execute(
-                "INSERT INTO outcomes (outcome_id, origin, outcome_class, reason_code,"
-                " explanation, delivery_id, created_at)"
-                " VALUES (?, 'reconciliation', ?, ?, ?, NULL, ?)",
-                (
-                    outcome.outcome_id,
-                    outcome.outcome_class,
-                    outcome.reason_code,
-                    outcome.explanation,
-                    format_utc(outcome.created_at),
-                ),
-            )
-            if outcome.observation_ids:
-                connection.executemany(
-                    "INSERT INTO outcome_observations"
-                    " (outcome_id, observation_id, outcome_class, role)"
-                    " VALUES (?, ?, ?, ?)",
-                    [
-                        (outcome.outcome_id, obs_id, outcome.outcome_class, outcome.role)
-                        for obs_id in outcome.observation_ids
-                    ],
-                )
-            if outcome.transaction_ids:
-                connection.executemany(
-                    "INSERT INTO outcome_transactions"
-                    " (outcome_id, transaction_id, outcome_class, role)"
-                    " VALUES (?, ?, ?, ?)",
-                    [
-                        (outcome.outcome_id, txn_id, outcome.outcome_class, outcome.role)
-                        for txn_id in outcome.transaction_ids
-                    ],
-                )
+        replace_reconciliation_outcomes_in_connection(
+            connection,
+            outcomes,
+            examined_observation_ids=examined_observation_ids,
+            examined_transaction_ids=examined_transaction_ids,
+        )
 
 
 def read_outcomes(
@@ -775,12 +839,15 @@ __all__ = [
     "StoredOutcome",
     "WebhookStats",
     "read_observations",
+    "read_observations_from_connection",
     "read_outcomes",
     "read_scoped_transactions",
+    "read_scoped_transactions_from_connection",
     "read_statements",
     "read_transactions",
     "read_webhook_stats",
     "record_delivery",
     "record_statement",
     "replace_reconciliation_outcomes",
+    "replace_reconciliation_outcomes_in_connection",
 ]

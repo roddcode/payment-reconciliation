@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "event_id": "9f0c1d2b7a4e4c53b0f1a4d8c0e9b712",
+  "device_id": "e7b2c1d4-3a91-4b7e-9a2c-5f8d0e1a2b3c",
+  "device_code": "device-local-code",
+  "message_type": "notification",
+  "occurred_at": "2026-01-15T14:32:07Z",
+  "source": "com.bcp.innovacxion.yapeapp",
+  "source_name": "Yape",
+  "text": "Cliente S***o te envió un pago por S/ 25.00\nNro. de operación: OP-SYNTH-0001",
+  "title": "Yape",
+  "sender": null,
+  "channel_id": null
+}
