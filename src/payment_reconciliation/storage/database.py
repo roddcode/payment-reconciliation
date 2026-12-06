@@ -21,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -582,6 +582,183 @@ def read_transactions(database: Database) -> tuple[FinancialTransaction, ...]:
     )
 
 
+def read_scoped_transactions(
+    database: Database,
+) -> tuple[tuple[FinancialTransaction, Provider | None], ...]:
+    """Read every stored transaction paired with its statement's provider scope."""
+    with database.connection() as connection:
+        rows = connection.execute(
+            "SELECT t.transaction_id, t.statement_id, t.row_number, t.amount_minor,"
+            " t.currency, t.booked_on, t.reference_sha256, t.source_timestamp, s.provider"
+            " FROM transactions AS t"
+            " INNER JOIN statements AS s ON s.statement_id = t.statement_id"
+            " ORDER BY t.statement_id, t.row_number"
+        ).fetchall()
+    return tuple(
+        (
+            FinancialTransaction(
+                transaction_id=cast(TransactionId, row[0]),
+                statement_id=cast("str", row[1]),
+                row_number=cast("int", row[2]),
+                money=Money(cast("int", row[3]), cast("str", row[4])),
+                booked_on=date.fromisoformat(cast(str, row[5])),
+                reference_sha256=cast(ReferenceDigest | None, row[6]),
+                source_timestamp=None if row[7] is None else parse_utc(cast("str", row[7])),
+            ),
+            None if row[8] is None else Provider(cast("str", row[8])),
+        )
+        for row in rows
+    )
+
+
+# --- reconciliation outcome persistence & reads ------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ReconciliationOutcomeWrite:
+    """One reconciliation-origin outcome ready for atomic persistence."""
+
+    outcome_id: str
+    outcome_class: str
+    reason_code: str
+    explanation: str
+    role: str
+    observation_ids: tuple[ObservationId, ...]
+    transaction_ids: tuple[TransactionId, ...]
+    created_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.outcome_id, str) or not self.outcome_id:
+            raise StorageError("outcome_id_invalid")
+        if self.role not in ("MATCHED", "MEMBER"):
+            raise StorageError("outcome_role_invalid")
+        object.__setattr__(self, "created_at", ensure_utc(self.created_at))
+
+
+@dataclass(frozen=True, slots=True)
+class StoredOutcome:
+    """One persisted outcome row (ingestion or reconciliation) with its members."""
+
+    outcome_id: str
+    origin: str
+    outcome_class: str
+    reason_code: str
+    explanation: str
+    delivery_id: DeliveryId | None
+    created_at: datetime
+    observation_ids: tuple[ObservationId, ...]
+    transaction_ids: tuple[TransactionId, ...]
+    role: str | None
+
+
+def replace_reconciliation_outcomes(
+    database: Database,
+    outcomes: Sequence[ReconciliationOutcomeWrite],
+) -> None:
+    """Atomically replace all ``origin = 'reconciliation'`` outcomes in one transaction.
+
+    ``origin = 'ingestion'`` rows are never modified or deleted. Any constraint
+    failure rolls the entire run back so a partially classified view is never
+    visible.
+    """
+    with database.transaction() as connection:
+        connection.execute("DELETE FROM outcomes WHERE origin = 'reconciliation'")
+        for outcome in outcomes:
+            connection.execute(
+                "INSERT INTO outcomes (outcome_id, origin, outcome_class, reason_code,"
+                " explanation, delivery_id, created_at)"
+                " VALUES (?, 'reconciliation', ?, ?, ?, NULL, ?)",
+                (
+                    outcome.outcome_id,
+                    outcome.outcome_class,
+                    outcome.reason_code,
+                    outcome.explanation,
+                    format_utc(outcome.created_at),
+                ),
+            )
+            if outcome.observation_ids:
+                connection.executemany(
+                    "INSERT INTO outcome_observations"
+                    " (outcome_id, observation_id, outcome_class, role)"
+                    " VALUES (?, ?, ?, ?)",
+                    [
+                        (outcome.outcome_id, obs_id, outcome.outcome_class, outcome.role)
+                        for obs_id in outcome.observation_ids
+                    ],
+                )
+            if outcome.transaction_ids:
+                connection.executemany(
+                    "INSERT INTO outcome_transactions"
+                    " (outcome_id, transaction_id, outcome_class, role)"
+                    " VALUES (?, ?, ?, ?)",
+                    [
+                        (outcome.outcome_id, txn_id, outcome.outcome_class, outcome.role)
+                        for txn_id in outcome.transaction_ids
+                    ],
+                )
+
+
+def read_outcomes(
+    database: Database,
+    *,
+    origin: str | None = None,
+) -> tuple[StoredOutcome, ...]:
+    """Read stored outcomes (optionally filtered by ``origin``) deterministically."""
+    if origin is not None and origin not in ("ingestion", "reconciliation"):
+        raise StorageError("origin_invalid")
+    with database.connection() as connection:
+        if origin is None:
+            outcome_rows = connection.execute(
+                "SELECT outcome_id, origin, outcome_class, reason_code, explanation,"
+                " delivery_id, created_at FROM outcomes ORDER BY created_at, outcome_id"
+            ).fetchall()
+        else:
+            outcome_rows = connection.execute(
+                "SELECT outcome_id, origin, outcome_class, reason_code, explanation,"
+                " delivery_id, created_at FROM outcomes WHERE origin = ?"
+                " ORDER BY created_at, outcome_id",
+                (origin,),
+            ).fetchall()
+
+        obs_rows = connection.execute(
+            "SELECT outcome_id, observation_id, role FROM outcome_observations"
+            " ORDER BY outcome_id, observation_id"
+        ).fetchall()
+        txn_rows = connection.execute(
+            "SELECT outcome_id, transaction_id, role FROM outcome_transactions"
+            " ORDER BY outcome_id, transaction_id"
+        ).fetchall()
+
+    obs_by_outcome: dict[str, list[ObservationId]] = {}
+    txn_by_outcome: dict[str, list[TransactionId]] = {}
+    role_by_outcome: dict[str, str] = {}
+
+    for row in obs_rows:
+        oid = cast("str", row[0])
+        obs_by_outcome.setdefault(oid, []).append(cast(ObservationId, row[1]))
+        role_by_outcome.setdefault(oid, cast("str", row[2]))
+    for row in txn_rows:
+        oid = cast("str", row[0])
+        txn_by_outcome.setdefault(oid, []).append(cast(TransactionId, row[1]))
+        role_by_outcome.setdefault(oid, cast("str", row[2]))
+
+    return tuple(
+        StoredOutcome(
+            outcome_id=cast("str", row[0]),
+            origin=cast("str", row[1]),
+            outcome_class=cast("str", row[2]),
+            reason_code=cast("str", row[3]),
+            explanation=cast("str", row[4]),
+            delivery_id=cast(DeliveryId | None, row[5]),
+            created_at=parse_utc(cast("str", row[6])),
+            observation_ids=tuple(obs_by_outcome.get(cast("str", row[0]), ())),
+            transaction_ids=tuple(txn_by_outcome.get(cast("str", row[0]), ())),
+            role=role_by_outcome.get(cast("str", row[0])),
+        )
+        for row in outcome_rows
+    )
+
+
 __all__ = [
     "MAX_FILENAME_LENGTH",
     "Database",
@@ -590,15 +767,20 @@ __all__ = [
     "DeliveryResult",
     "IngestionCode",
     "IngestionException",
+    "ReconciliationOutcomeWrite",
     "StatementImport",
     "StatementImportResult",
     "StatementRecord",
     "StorageError",
+    "StoredOutcome",
     "WebhookStats",
     "read_observations",
+    "read_outcomes",
+    "read_scoped_transactions",
     "read_statements",
     "read_transactions",
     "read_webhook_stats",
     "record_delivery",
     "record_statement",
+    "replace_reconciliation_outcomes",
 ]

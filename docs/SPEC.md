@@ -15,11 +15,11 @@ with no external dependency), the domain layer at
 `src/payment_reconciliation/domain/`, the versioned parsers at
 `src/payment_reconciliation/parsers/`, the SQLite storage layer at
 `src/payment_reconciliation/storage/`, the ingestion pipeline at
-`src/payment_reconciliation/ingestion/`, and the authenticated webhook app at
-`src/payment_reconciliation/api/`. The reconciliation adapter and classifier,
-the dashboard, and the CLI are planned, not implemented; the later sections
-describe their target contract, and this document makes no claim about any
-branch or release state.
+`src/payment_reconciliation/ingestion/`, the authenticated webhook app at
+`src/payment_reconciliation/api/`, and the reconciliation adapter and six-phase
+classifier at `src/payment_reconciliation/reconciliation/`. The dashboard and
+the CLI are planned, not implemented; the later sections describe their target
+contract, and this document makes no claim about any branch or release state.
 
 The only implemented notification grammar is the synthetic `yape/v1` shape
 documented in [§5.6](#56-versioned-parser-rules-v1). No Plin emitter format is
@@ -832,6 +832,7 @@ Reading the table:
 | `payment_reconciliation.parsers` | available now; emitter-scoped versioned registry with the synthetic `yape/v1` grammar and explicit rejections; no Plin format is registered |
 | `payment_reconciliation.storage` | available now; the locked schema as package source, WAL connections with the locked pragmas, one `BEGIN IMMEDIATE` per write, idempotent delivery and statement writes, deterministic reads |
 | `payment_reconciliation.ingestion` | available now; strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, and the atomic CSV statement importer |
+| `payment_reconciliation.reconciliation` | available now; private `_tieout` adapter (`tieout_adapter.py`), six-phase cohort classifier, normative S1–S8 outcomes, and atomic SQLite replacement |
 | `payment_reconciliation.api` | available now for the authenticated webhook (`create_app`); the dashboard is planned |
 | `payment-reconciliation` console script | declared only when `cli.py` exists (CLI slice); a declared entry point that imports a missing module breaks every install |
 | `docs/SPEC.md` | this file |
@@ -922,7 +923,7 @@ Required response for the collector to consider the delivery delivered:
 | Parsers (versioned Yape/Plin, explicit unknown-format rejection) | `src/payment_reconciliation/parsers/` | present for the synthetic `yape/v1` grammar; no verified Plin emitter format in v0.1, so Plin is rejected explicitly at the registry seam |
 | Storage (schema, transactions, idempotency, counters) | `src/payment_reconciliation/storage/` | present: locked schema constant, WAL and per-connection pragmas, one `BEGIN IMMEDIATE` per write, counters in the same transaction as evidence |
 | Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | present: strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, idempotent CSV importer |
-| Reconciliation (adapter, cohort phases, classifier) | `src/payment_reconciliation/reconciliation/` | planned |
+| Reconciliation (adapter, cohort phases, classifier) | `src/payment_reconciliation/reconciliation/` | present: private `_tieout` adapter, six-phase cohort classifier, four-way outcomes, and atomic SQLite persistence |
 | API and dashboard | `src/payment_reconciliation/api/` | webhook present (`create_app`); dashboard planned |
 | CLI, examples, architecture/limits docs | `src/payment_reconciliation/cli.py`, `examples/`, `docs/` | planned |
 
@@ -995,6 +996,6 @@ webhook-idempotency-demo pattern and repeat-delivery test baseline. No external
 
 ## Next step
 
-Implement the reconciliation phases and their normative cohorts against the
-stored observations and statement rows, keeping the locked counters and every
-gate green before the CLI, example, and dashboard work.
+Implement the Typer CLI (`demo`, `serve`, `import-csv`, `reconcile`, `export`),
+the server-rendered live HTML dashboard, the AndroidMessage487 guide, and the
+release documentation while keeping every gate green.
