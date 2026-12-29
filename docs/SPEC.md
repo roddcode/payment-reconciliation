@@ -194,7 +194,7 @@ path](#10-androidmessage487-transport-path) documents the collector side.
 | Dashboard auth | decided once at startup from the configured bind host: literal loopback IPs (`ipaddress.ip_address(host).is_loopback`) and `localhost` keep `/`, `/api/summary`, `/api/outcomes` anonymous; every other host requires the same Bearer token; `/health` stays public; `Host`, `X-Forwarded-*`, and peer address are never consulted |
 | Body limit | 64 KiB (65536 bytes) of request body; larger requests get `413` |
 | Required keys | `schema_version`, `event_id`, `device_id`, `device_code`, `message_type`, `occurred_at`, `source`, `source_name`, `text` |
-| Optional keys | `title`, `sender`, `channel_id`; each may be absent or `null` |
+| Optional keys | `title`, `sender`, `channel_id`, `notification_key`; each may be absent or `null` |
 | Unknown keys | rejected as an envelope error, reported through a fixed error identifier (never the submitted key name) |
 
 ### 5.2 Responses
@@ -236,9 +236,11 @@ counter. A replay moves telemetry only. Telemetry is defined in
 
 The idempotency key is the SHA-256 of the canonical JSON of the validated
 payload: keys sorted, separators `(",", ":")`, UTF-8, no NaN/Infinity, and the
-nine required keys plus all three optional keys present. An absent optional key
-canonicalizes to `null`, so a collector that omits a nullable field and one that
-sends it as `null` produce the same hash. Hash equality therefore survives
+nine required keys plus `title`, `sender`, and `channel_id` present. An absent
+optional key canonicalizes to `null`, so a collector that omits a nullable field
+and one that sends it as `null` produce the same hash. `notification_key` joins
+the canonical form only when it has a value, so a delivery stored before that key
+was supported still recognizes its retries. Hash equality therefore survives
 re-serialization by the client, and payload byte order is irrelevant. The raw
 body is never stored.
 
@@ -258,6 +260,7 @@ body is never stored.
 | `title` | string or `null` | optional | parsed in memory, never persisted, never logged |
 | `sender` | string or `null` | optional | parsed in memory, never persisted, never logged |
 | `channel_id` | string or `null` | optional | parsed in memory, never persisted, never logged |
+| `notification_key` | string or `null` | optional | part of the canonical hash when present, never persisted, never logged; never used as an identity, because Android can reuse it |
 
 Validation happens in two tiers, so a rejection is never ambiguous:
 
@@ -274,7 +277,7 @@ an unknown provider is never coerced into a guess.
 | Data | Handling |
 | --- | --- |
 | `Authorization` header, token, `device_code` | never logged, never persisted |
-| notification `text`, `title`, `sender`, `channel_id` | parsed in memory, never persisted, never logged |
+| notification `text`, `title`, `sender`, `channel_id`, `notification_key` | parsed in memory, never persisted, never logged |
 | `device_id` | persisted only as a digest inside the delivery identity and transport scope; never in clear text |
 | wire `source`, `source_name` | not persisted; only the parser-derived `provider` and `parser_version` are stored |
 | `source_event_id` | stored unchanged in `deliveries.source_event_id` |
@@ -851,15 +854,17 @@ CLI safety rules:
 This section documents the transport shape our webhook is built to accept. It
 is a design contract derived from the public source of AndroidMessage487 v1.2.1
 (MIT, commit `eab80f37e9f4e968db6e67a6509ee3d5f19b856d`), including its
-`WebhookClient` payload construction. **No APK was executed and no live
-compatibility is claimed**; the guide and sample payload that accompany this
-contract land with the documentation slice.
+`WebhookClient` payload construction, and of the `notification_key` field added
+in v1.3.0 (commit `451248c6fa81390ac6b80e491857e6844023d48e`). **No live
+compatibility is claimed**: no delivery from a running collector has reached this
+webhook yet.
 
 | Collector behaviour | Our contract |
 | --- | --- |
 | Body is JSON v1; `schema_version` is written as the JSON integer `1`, not a string | the key is required, its type is an envelope check, and the value `1` is a semantics check |
 | Nine keys are always present; `title`, `sender`, `channel_id` are nullable in the collector and may be omitted by `JSONObject` | those three are optional and nullable; canonical form normalizes absent and `null` to `null`, so both hash identically |
-| Text-only notification subset: no images, attachments, or media fields | the twelve documented keys are the entire recognized set; the nine required keys must be present, the three optional keys may be absent or `null`, and any other key is an envelope rejection reported as `unknown_key` |
+| v1.3.0 adds `notification_key` to notifications and v1.2.1 does not send it | optional; both versions are accepted. It never groups or deduplicates payments |
+| Text-only notification subset: no images, attachments, or media fields | the thirteen documented keys are the entire recognized set; the nine required keys must be present, the four optional keys may be absent or `null`, and any other key is an envelope rejection reported as `unknown_key`. The collector adds `images` when a notification carries a picture, so that notification is rejected |
 | `source` carries the emitter application package name (for example `com.bcp.innovacxion.yapeapp`) and `source_name` an untrusted display hint | neither is the transport scope, the payment channel, nor persisted; they only feed parser resolution, and the stored `provider` comes from the grammar version that matched |
 | `Authorization: Bearer <token>` | `PAYRECON_WEBHOOK_TOKEN`, constant-time comparison, `401` with no body on mismatch |
 | `event_id` is stable across retries and the retried body is byte-identical | `delivery_id` is the single derivation in [§2](#2-identities); an identical canonical hash returns `200` |
@@ -890,7 +895,8 @@ Example request body (one delivery; retries repeat it byte for byte):
   "text": "Cliente S***o te envió un pago por S/ 25.00\nNro. de operación: OP-SYNTH-0001",
   "title": "Yape",
   "sender": null,
-  "channel_id": null
+  "channel_id": null,
+  "notification_key": "0|com.bcp.innovacxion.yapeapp|42|synthetic|10123"
 }
 ```
 
@@ -963,7 +969,7 @@ prose:
 
 | Check | Proof |
 | --- | --- |
-| Wire example | the JSON block is parsed; `schema_version` must be the integer `1`; the example must show all twelve documented keys; `occurred_at` must parse as a UTC instant |
+| Wire example | the JSON block is parsed; `schema_version` must be the integer `1`; the example must show all thirteen documented keys; `occurred_at` must parse as a UTC instant |
 | Ack example | the accepted response must name the same `event_id` as the request example |
 | Normative cohorts | the cohort table is parsed; S1–S8 must carry the expected class and reason code, S1/S2 must show both directions of the 25.00 = 10.00 + 15.00 arithmetic, S3 must be the duplicate-10.00 2×2, S8 must show competing complete member sets, and S4 must be the only settling cohort |
 | Schema | the single SQL DDL block is applied to a temporary SQLite database; identity uniqueness, actual-integer positive amounts, lowercase 64-hex digests with no embedded NUL, provider namespaces, the singleton counter row, reason-code/class/origin congruence, the per-member and per-outcome `MATCHED` limits, and the class restriction on `MATCHED` roles in both relation tables are enforced there. The package ships the same block as `payment_reconciliation.storage.SCHEMA_SQL`; a parity test proves it is byte-identical to this section, so the installed package never reads repository documentation at runtime |

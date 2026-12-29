@@ -10,9 +10,12 @@ that fails the semantics tier is persisted as an ingestion exception, never as
 money.
 
 The canonical payload hash is the idempotency key: keys sorted, separators
-``(",", ":")``, UTF-8, no NaN/Infinity, and all nine required keys plus the three
-optional keys present. An absent optional key canonicalizes to ``null``, so
-omitting a nullable field and sending it as ``null`` are the same delivery.
+``(",", ":")``, UTF-8, no NaN/Infinity, and all nine required keys plus
+``title``, ``sender``, and ``channel_id`` present. An absent optional key
+canonicalizes to ``null``, so omitting a nullable field and sending it as
+``null`` are the same delivery. ``notification_key`` (collector 1.3.0) joins the
+canonical form only when it has a value, so hashes stored before it existed
+still recognize their retries. It is never an identity: Android can reuse it.
 """
 
 from __future__ import annotations
@@ -73,7 +76,7 @@ class EnvelopeError(ValueError):
 
 
 class AndroidMessage487Payload(BaseModel):
-    """The twelve documented wire keys; anything else is an envelope error."""
+    """The thirteen documented wire keys; anything else is an envelope error."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
@@ -89,6 +92,7 @@ class AndroidMessage487Payload(BaseModel):
     title: str | None = None
     sender: str | None = None
     channel_id: str | None = None
+    notification_key: str | None = None
 
     @field_validator("event_id")
     @classmethod
@@ -152,9 +156,12 @@ def _identifier(detail: Mapping[str, object]) -> str:
 
 
 def canonical_payload_sha256(payload: AndroidMessage487Payload) -> str:
-    """SHA-256 of the canonical JSON: sorted keys, compact, UTF-8, all keys."""
+    """SHA-256 of the canonical JSON defined in the module docstring."""
+    fields = payload.model_dump()
+    if fields["notification_key"] is None:
+        del fields["notification_key"]
     canonical = json.dumps(
-        payload.model_dump(),
+        fields,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,

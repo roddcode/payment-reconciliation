@@ -7,7 +7,8 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
 - **Synthetic fixtures only:** All parsers, statements, tests, benchmarks, and the flagship demo
   use synthetic/anonymized data.
 - **No physical Android verification yet:** The `AndroidMessage487` webhook contract was derived
-  from the audited v1.2.1 source code, not from live device capture. Physical validation with an
+  from the audited v1.2.1 and v1.3.0 source code. The v1.2.1 duplicate filter was observed on an
+  emulator, but no running collector has delivered to this webhook yet. Physical validation with an
   Android device, real Yape notifications, and an official bank/wallet statement export is pending.
 
 ## Wallet and currency scope

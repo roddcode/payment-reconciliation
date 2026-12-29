@@ -11,7 +11,7 @@ First public release; not published yet.
 ### Added
 
 - Deterministic payment reconciliation CLI (`payment-reconciliation`) with `demo`, `serve`, `import-csv`, `reconcile`, and `export` commands; `export` writes JSON or CSV to stdout or a file.
-- Authenticated webhook `POST /webhooks/android-message487` for the AndroidMessage487 v1 text-notification contract: bearer token from `PAYRECON_WEBHOOK_TOKEN`, 64 KiB body limit, strict two-tier validation, and canonical-payload-hash idempotency (`202` accepted, `200` replay, `409` conflict, `400`/`401`/`413`/`422` rejections that write nothing).
+- Authenticated webhook `POST /webhooks/android-message487` for the AndroidMessage487 v1 text-notification contract: bearer token from `PAYRECON_WEBHOOK_TOKEN`, 64 KiB body limit, strict two-tier validation, and canonical-payload-hash idempotency (`202` accepted, `200` replay, `409` conflict, `400`/`401`/`413`/`422` rejections that write nothing). Accepts collector v1.2.1 and v1.3.0, whose `notification_key` is never treated as a payment identity.
 - Synthetic `yape/v1` parser under an allowlisted emitter, display-hint, and grammar registry. Unregistered formats and Plin notifications are recorded as `UNKNOWN_PROVIDER_FORMAT` ingestion exceptions, never as money.
 - Independent CSV statement import (`import-csv`) with UTF-8 input, strict row validation, homogeneous provider scope per file, file-bytes idempotency, and all-or-nothing atomic writes.
 - Six-phase deterministic reconciliation over SQLite evidence with four outcome classes (`UNAMBIGUOUS_MATCH`, `AGGREGATE_AMBIGUOUS`, `UNMATCHED`, `CONTRADICTORY`) and the locked reason-code vocabulary. Currencies never mix, shared-reference conflicts are explicit, and ambiguous groups are never paired.

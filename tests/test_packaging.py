@@ -106,6 +106,7 @@ _WEBHOOK_FIELDS: Final = frozenset(
         "title",
         "sender",
         "channel_id",
+        "notification_key",
     }
 )
 _OUTCOME_CLASSES: Final = frozenset(
