@@ -239,6 +239,8 @@ class ReconciliationRunResult:
     examined_observations: int
     examined_transactions: int
     executed_at: datetime
+    unchecked_crossing_outcomes: int = 0
+    """Earlier outcomes a scoped run kept because they cross its filter."""
     llm_inferences: int = 0
     inference_cost_usd: str = "$0.00"
 

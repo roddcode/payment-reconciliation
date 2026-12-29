@@ -837,6 +837,10 @@ CLI safety rules:
 - `reconcile` validates `--date-from` and `--date-to` immediately after parsing
   and rejects `--date-from` later than `--date-to` with exit code `2` before
   opening SQLite; equal dates remain valid.
+- `reconcile` and `export` reject a missing database file with exit code `2` and
+  never create it: a mistyped path is not an empty result.
+- A filtered `reconcile` that keeps outcomes crossing its filter prints how many
+  it did not re-check.
 - `import-csv` enforces the homogeneous statement provider scope in [§6](#6-csv-statement-import-contract).
 
 ## 10. AndroidMessage487 transport path

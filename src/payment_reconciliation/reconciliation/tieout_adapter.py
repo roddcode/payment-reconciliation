@@ -115,12 +115,19 @@ def find_unique_reference_matches(
 ) -> tuple[ReferenceMatchCandidate, ...]:
     """Use ``_tieout.reconcile`` for exact 1:1 matching on non-empty reference digests.
 
-    Only records carrying a non-empty ``reference_sha256`` enter the engine.
-    ``_tieout`` guarantees that duplicated references on either side are marked
-    ``AMBIGUOUS`` rather than paired.
+    Only references that appear exactly once on each side enter the engine:
+    ``_tieout`` breaks ties between repeated references by date proximity, and
+    proximity is not evidence.
     """
-    ref_observations = [obs for obs in observations if obs.reference_sha256 is not None]
-    ref_transactions = [txn for txn in transactions if txn.reference_sha256 is not None]
+    obs_references = Counter(obs.reference_sha256 for obs in observations)
+    txn_references = Counter(txn.reference_sha256 for txn in transactions)
+    unique = {
+        reference
+        for reference, count in obs_references.items()
+        if reference is not None and count == 1 and txn_references[reference] == 1
+    }
+    ref_observations = [obs for obs in observations if obs.reference_sha256 in unique]
+    ref_transactions = [txn for txn in transactions if txn.reference_sha256 in unique]
     if not ref_observations or not ref_transactions:
         return ()
 
@@ -295,10 +302,13 @@ def evaluate_group_arithmetic(
     # S3 and general identical-multiset 1:1 permutations:
     # every record is either matched or AMBIGUOUS under 1:1 (zero UNMATCHED),
     # both sides have the exact same amount multiset, so the only freedom is
-    # permutation inside one complete balanced member set.
+    # permutation inside one complete balanced member set, unless an amount is
+    # also the sum of smaller ones: then a different grouping balances as well.
     if obs_amounts == txn_amounts and all(
         item.reason is BreakReason.AMBIGUOUS for item in res_1to1.breaks
     ):
+        if _some_amount_is_a_sum_of_smaller_ones(observations, transactions, group_spec):
+            return GroupArithmeticStatus.EXHAUSTED_OR_COMPETING
         return GroupArithmeticStatus.SINGLE_BALANCED_SET
 
     # Clean complete decomposition in one grouping direction (zero breaks, zero
@@ -322,6 +332,37 @@ def evaluate_group_arithmetic(
             return GroupArithmeticStatus.EXHAUSTED_OR_COMPETING
 
     return GroupArithmeticStatus.NO_GROUP_MATCH
+
+
+def _some_amount_is_a_sum_of_smaller_ones(
+    observations: Sequence[NotificationObservation],
+    transactions: Sequence[FinancialTransaction],
+    group_spec: GroupSpec,
+) -> bool:
+    """True when 1:N arithmetic fits, or when the search budget cannot rule it out."""
+    one_per_amount = {obs.money.amount_minor: obs for obs in observations}
+    for amount, observation in one_per_amount.items():
+        smaller = [txn for txn in transactions if txn.money.amount_minor < amount]
+        if len(smaller) < 2:
+            continue
+        result = _run_rule(
+            (
+                Source.from_records(_OBS_SOURCE, (_observation_to_record(observation),)),
+                Source.from_records(_TXN_SOURCE, (_transaction_to_record(t) for t in smaller)),
+            ),
+            Rule(
+                id="competing-1toN",
+                left=_OBS_SOURCE,
+                right=_TXN_SOURCE,
+                kind=RuleKind.ONE_TO_MANY,
+                amount=AmountCondition(tolerance=0, sign="same"),
+                date=_date_window_for_cohort((observation,), smaller),
+                group=group_spec,
+            ),
+        )
+        if _classify_single_direction(result) is not GroupArithmeticStatus.NO_GROUP_MATCH:
+            return True
+    return False
 
 
 def _classify_single_direction(result: Result) -> GroupArithmeticStatus:

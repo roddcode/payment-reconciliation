@@ -38,7 +38,12 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
 - **Scoped runs keep boundary-crossing outcomes intact:** A `reconcile` filtered by provider or
   date range preserves any existing outcome that has both in-scope and out-of-scope members (for
   example a cross-midnight match). Its in-scope members are not recomputed; unrelated in-scope
-  members are still recomputed.
+  members are still recomputed. A kept match can therefore be out of date when new evidence
+  contradicts it: the command reports how many results it did not re-check, and a run without
+  filters re-checks all of them. The dashboard and the export do not repeat that notice.
+- **Totals are partial by design:** The dashboard and export totals cover corroborated,
+  uncorroborated, and ambiguous amounts. Contradictory and unresolved (`SUBSET_EXHAUSTED`) results
+  are listed one by one with the observation-side amount, and are not added to any total.
 
 ## Stored data and authentication boundaries
 

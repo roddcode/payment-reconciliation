@@ -9,7 +9,9 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from payment_reconciliation.cli import app as cli_app
 from payment_reconciliation.domain import (
     FinancialTransaction,
     Money,
@@ -296,3 +298,33 @@ def test_scoped_replacement_deletes_both_member_types_with_chunked_ids(
             examined_transaction_ids=transaction_ids * 2,
         )
     assert read_outcomes(db, origin="reconciliation") == ()
+
+
+def test_scoped_run_reports_crossing_outcomes_it_did_not_recheck(tmp_path: Path) -> None:
+    """New evidence contradicts a kept match: the scoped run must say it did not look."""
+    path = tmp_path / "stale.sqlite3"
+    db = Database(path)
+    db.initialize()
+    late = datetime(2026, 5, 1, 23, 55, tzinfo=UTC)
+    early = datetime(2026, 5, 2, 0, 5, tzinfo=UTC)
+    _pair(db, "stale", 1000, txn_day=MAY_2, obs_at=late, txn_at=early)
+    assert reconcile_database(db, executed_at=INITIAL).unchecked_crossing_outcomes == 0
+    _record_observation(
+        db, "stale-new", 2000, observed_on=MAY_1, observed_at=late, reference="OP-stale"
+    )
+
+    args = ["reconcile", "--db", str(path)]
+    day = ["--date-from", "2026-05-01", "--date-to", "2026-05-01"]
+    scoped = CliRunner().invoke(cli_app, [*args, *day])
+    assert scoped.exit_code == 0, scoped.output
+    warning = (
+        "Not re-checked: 1 earlier result(s) cross this filter and were kept as they were."
+        " Run reconcile without filters to include new evidence.\n"
+    )
+    assert scoped.stdout.endswith(warning)
+
+    full = CliRunner().invoke(cli_app, args)
+    assert full.exit_code == 0, full.output
+    assert "Not re-checked" not in full.stdout
+    reasons = [outcome.reason_code for outcome in read_outcomes(db, origin="reconciliation")]
+    assert reasons == ["CONFLICTING_REFERENCE"]

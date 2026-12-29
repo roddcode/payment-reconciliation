@@ -93,7 +93,8 @@ En PowerShell, define el token con `$env:PAYRECON_WEBHOOK_TOKEN = "reemplaza-con
 - Un estado de cuenta pertenece a un proveedor: nómbralo en todas las filas o déjalo vacío en todas.
   Un archivo que mezcla ambas cosas se rechaza.
 - `reconcile` con un filtro reemplaza solo los resultados que están completamente adentro. Un
-  resultado que cruza el límite queda como estaba.
+  resultado que cruza el límite queda como estaba, aunque evidencia nueva lo contradiga, y el comando
+  te lo avisa. Sin filtros, revisa todos los resultados.
 - `demo --db <ruta>` crea un archivo nuevo y se niega a sobrescribir uno existente.
 
 ## Cómo funciona

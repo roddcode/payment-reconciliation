@@ -92,7 +92,8 @@ In PowerShell, set the token with `$env:PAYRECON_WEBHOOK_TOKEN = "replace-with-a
 - A statement belongs to one provider: name it on every row or leave it blank on every row. A file
   that mixes both is rejected.
 - `reconcile` with a filter replaces only results that are entirely inside it. A result that crosses
-  the boundary stays as it was.
+  the boundary stays as it was, even if new evidence contradicts it, and the command tells you so.
+  Run it without filters to check everything.
 - `demo --db <path>` creates a new file and refuses to overwrite an existing one.
 
 ## How it works

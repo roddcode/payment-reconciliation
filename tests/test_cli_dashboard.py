@@ -500,8 +500,23 @@ def test_cli_reconcile_rejects_reversed_date_range_without_touching_existing_db(
     assert _db_snapshot(db_path) == before
 
 
+@pytest.mark.parametrize("command", ["reconcile", "export"])
+def test_cli_rejects_a_missing_database_instead_of_reporting_nothing(
+    tmp_path: Path, command: str
+) -> None:
+    db_path = tmp_path / "[typo]payments.sqlite3"
+
+    res = RUNNER.invoke(cli_app, [command, "--db", str(db_path)])
+
+    assert res.exit_code == 2
+    assert res.stdout == f"Database not found: {db_path}\n"
+    assert res.stderr == ""
+    assert not db_path.exists()
+
+
 def test_cli_reconcile_accepts_equal_date_bounds(tmp_path: Path) -> None:
     db_path = tmp_path / "equal-range.sqlite3"
+    Database(db_path).initialize()
 
     res = RUNNER.invoke(
         cli_app,

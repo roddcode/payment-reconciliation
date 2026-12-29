@@ -302,6 +302,16 @@ def import_csv_cmd(
     )
 
 
+def _existing_database(path: Path) -> Database:
+    """Open a database that must exist: a mistyped path is not an empty result."""
+    if not path.is_file():
+        _console.print(f"Database not found: {path}", markup=False, soft_wrap=True)
+        raise typer.Exit(code=2)
+    database = Database(path)
+    database.initialize()
+    return database
+
+
 @app.command()
 def reconcile(
     db: Annotated[Path, typer.Option("--db", help="SQLite database path.")] = DEFAULT_DB,
@@ -341,10 +351,9 @@ def reconcile(
         )
         raise typer.Exit(code=2)
 
-    database = Database(db)
-    database.initialize()
+    database = _existing_database(db)
     cfg = ReconciliationConfig(intraday_window=timedelta(minutes=window_minutes))
-    reconcile_database(
+    result = reconcile_database(
         database,
         config=cfg,
         provider=provider,
@@ -353,6 +362,13 @@ def reconcile(
     )
     snapshot = build_dashboard_snapshot(database)
     _print_snapshot(snapshot, console=_console)
+    if result.unchecked_crossing_outcomes:
+        _console.print(
+            f"Not re-checked: {result.unchecked_crossing_outcomes} earlier result(s) cross this"
+            " filter and were kept as they were."
+            " Run reconcile without filters to include new evidence.",
+            soft_wrap=True,
+        )
 
 
 @app.command()
@@ -373,8 +389,7 @@ def export(
         _console.print("[red]Unsupported format:[/red] use 'json' or 'csv'.")
         raise typer.Exit(code=2)
 
-    database = Database(db)
-    database.initialize()
+    database = _existing_database(db)
     snapshot = build_dashboard_snapshot(database)
 
     if fmt_lower == "json":

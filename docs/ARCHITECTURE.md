@@ -68,7 +68,8 @@ The four domain identities never collapse into one another:
   `origin = 'reconciliation'` outcomes whose members it reclassifies, leaving other scopes,
   periods, and `origin = 'ingestion'` exceptions intact. If an existing outcome has both in-scope
   and out-of-scope members (for example a cross-midnight match), the whole outcome is preserved,
-  its in-scope members are skipped, and unrelated in-scope members are still reclassified.
+  its in-scope members are skipped, and unrelated in-scope members are still reclassified. The run
+  result counts those outcomes as unchecked and the CLI reports them.
   Variable-length outcome delete lists are deduplicated, sorted, and chunked with
   `itertools.batched` under SQLite's `SQLITE_LIMIT_VARIABLE_NUMBER`.
 - **Security boundaries:** Access to the dashboard is decided once at startup from the bind host, and

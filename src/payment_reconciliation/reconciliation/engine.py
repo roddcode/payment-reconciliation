@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 from ..domain import (
@@ -498,11 +499,12 @@ def reconcile_database(
     matching slice of evidence is examined and only reconciliation outcomes
     touching those examined members are replaced; outcomes for other scopes
     and periods remain untouched. An existing outcome with both in-scope and
-    out-of-scope members is kept intact and its in-scope members are excluded
-    from recomputation and deletion. ``origin = 'ingestion'`` outcomes are
-    never modified.
+    out-of-scope members is kept intact, its in-scope members are excluded from
+    recomputation and deletion, and it is counted in the result as unchecked.
+    ``origin = 'ingestion'`` outcomes are never modified.
     """
     is_scoped = provider is not None or date_from is not None or date_to is not None
+    unchecked_crossing_outcomes = 0
 
     with database.transaction() as connection:
         observations = read_observations_from_connection(connection)
@@ -531,8 +533,11 @@ def reconcile_database(
                 connection, origin="reconciliation"
             ):
                 if not outcome.within(in_scope_obs, in_scope_txns):
-                    reserved_obs.update(in_scope_obs.intersection(outcome.observation_ids))
-                    reserved_txns.update(in_scope_txns.intersection(outcome.transaction_ids))
+                    kept_obs = in_scope_obs.intersection(outcome.observation_ids)
+                    kept_txns = in_scope_txns.intersection(outcome.transaction_ids)
+                    unchecked_crossing_outcomes += bool(kept_obs or kept_txns)
+                    reserved_obs.update(kept_obs)
+                    reserved_txns.update(kept_txns)
             filtered_obs = [
                 obs for obs in filtered_obs if obs.observation_id not in reserved_obs
             ]
@@ -570,7 +575,7 @@ def reconcile_database(
             )
         else:
             replace_reconciliation_outcomes_in_connection(connection, writes)
-    return run_result
+    return replace(run_result, unchecked_crossing_outcomes=unchecked_crossing_outcomes)
 
 
 __all__ = [

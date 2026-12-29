@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import random
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
+from itertools import combinations
 from pathlib import Path
 from typing import Final
 
@@ -326,6 +328,96 @@ def test_duplicate_shared_reference_does_not_settle_unambiguous() -> None:
     assert all(out.outcome_class is not OutcomeClass.UNAMBIGUOUS_MATCH for out in result.outcomes)
     assert len(result.outcomes) == 1
     assert result.outcomes[0].outcome_class is OutcomeClass.AGGREGATE_AMBIGUOUS
+
+
+def test_duplicate_reference_across_midnight_is_never_settled_by_date_proximity() -> None:
+    late = datetime(2026, 5, 1, 23, 55, tzinfo=UTC)
+    early = datetime(2026, 5, 2, 0, 5, tzinfo=UTC)
+    next_day = date(2026, 5, 2)
+    minute = timedelta(minutes=1)
+    obs = [
+        _obs(1, 1000, reference="OP-DUP", observed_at=late),
+        _obs(2, 1000, reference="OP-DUP", observed_on=next_day, observed_at=early),
+    ]
+    txns = [
+        _txn(1, 1000, reference="OP-DUP", source_timestamp=late + minute),
+        _txn(2, 1000, reference="OP-DUP", booked_on=next_day, source_timestamp=early + minute),
+    ]
+    result = reconcile_evidence(obs, txns, executed_at=NOON)
+
+    assert [out.reason_code for out in result.outcomes] == [ReasonCode.AGGREGATE_TOTALS_MATCH]
+    assert len(result.outcomes[0].observation_ids) == 2
+    assert len(result.outcomes[0].transaction_ids) == 2
+
+
+def test_equal_amounts_with_a_competing_grouping_are_unresolved() -> None:
+    """20.00 may back the other 20.00 or the two 10.00 rows: nothing proves which."""
+    amounts = (1000, 1000, 2000)
+    obs = [_obs(i, amount) for i, amount in enumerate(amounts, start=1)]
+    txns = [_txn(i, amount) for i, amount in enumerate(amounts, start=1)]
+    result = reconcile_evidence(obs, txns, executed_at=NOON)
+
+    assert [out.reason_code for out in result.outcomes] == [ReasonCode.SUBSET_EXHAUSTED]
+
+
+type _Grouping = frozenset[tuple[tuple[tuple[int, ...], tuple[int, ...]], int]]
+
+
+def _complete_groupings(left: tuple[int, ...], right: tuple[int, ...]) -> set[_Grouping]:
+    """Every way to split both sides into balanced 1:1, 1:N and N:1 groups, by amount."""
+    if not left and not right:
+        return {frozenset()}
+    if not left or not right:
+        return set()
+    found: set[_Grouping] = set()
+    first, rest = left[0], left[1:]
+    for size in range(1, len(right) + 1):
+        for chosen in combinations(range(len(right)), size):
+            group = tuple(right[i] for i in chosen)
+            others = tuple(right[i] for i in range(len(right)) if i not in chosen)
+            if sum(group) == first:
+                found |= _with_group(((first,), group), _complete_groupings(rest, others))
+    for size in range(1, len(rest) + 1):
+        for chosen in combinations(range(len(rest)), size):
+            group = (first, *(rest[i] for i in chosen))
+            others = tuple(rest[i] for i in range(len(rest)) if i not in chosen)
+            for j, amount in enumerate(right):
+                if sum(group) == amount:
+                    remaining = right[:j] + right[j + 1 :]
+                    found |= _with_group((group, (amount,)), _complete_groupings(others, remaining))
+    return found
+
+
+def _with_group(
+    group: tuple[tuple[int, ...], tuple[int, ...]], groupings: set[_Grouping]
+) -> set[_Grouping]:
+    result: set[_Grouping] = set()
+    for grouping in groupings:
+        counts = Counter(dict(grouping))
+        counts[group] += 1
+        result.add(frozenset(counts.items()))
+    return result
+
+
+_AMOUNTS: Final = st.lists(st.sampled_from([1, 2, 3, 4, 5, 6]), min_size=1, max_size=4)
+
+
+@given(left=_AMOUNTS, right=_AMOUNTS)
+@settings(max_examples=300, deadline=None)
+def test_ambiguous_totals_always_mean_exactly_one_complete_grouping(
+    left: list[int], right: list[int]
+) -> None:
+    obs = [_obs(i, amount * 100) for i, amount in enumerate(left, start=1)]
+    txns = [_txn(i, amount * 100) for i, amount in enumerate(right, start=1)]
+    result = reconcile_evidence(obs, txns, executed_at=NOON)
+    reasons = {out.reason_code for out in result.outcomes}
+
+    assert ReasonCode.MATCHED_REFERENCE not in reasons
+    groupings = _complete_groupings(tuple(sorted(left)), tuple(sorted(right)))
+    if ReasonCode.AGGREGATE_TOTALS_MATCH in reasons:
+        assert len(groupings) == 1
+    if sorted(left) == sorted(right) and len(groupings) == 1:
+        assert reasons == {ReasonCode.AGGREGATE_TOTALS_MATCH}
 
 
 def test_intraday_window_narrowing_and_midnight_boundary() -> None:
