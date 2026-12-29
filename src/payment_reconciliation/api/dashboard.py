@@ -15,13 +15,11 @@ import html
 from typing import Any
 
 from .. import __version__
-from ..storage import (
-    Database,
-    StoredOutcome,
-    read_observations,
-    read_outcomes,
-    read_transactions,
-    read_webhook_stats,
+from ..storage import Database, StoredOutcome, read_observations_from_connection
+from ..storage.database import (
+    read_outcomes_from_connection,
+    read_transactions_from_connection,
+    read_webhook_stats_from_connection,
 )
 
 
@@ -47,10 +45,11 @@ def _display_label(outcome: StoredOutcome) -> str:
 
 def build_dashboard_snapshot(database: Database) -> dict[str, Any]:
     """Read a consistent snapshot of SQLite state for both JSON API and HTML UI."""
-    stats = read_webhook_stats(database)
-    observations = read_observations(database)
-    transactions = read_transactions(database)
-    outcomes = read_outcomes(database)
+    with database.read_snapshot() as connection:
+        stats = read_webhook_stats_from_connection(connection)
+        observations = read_observations_from_connection(connection)
+        transactions = read_transactions_from_connection(connection)
+        outcomes = read_outcomes_from_connection(connection)
 
     obs_by_id = {obs.observation_id: obs for obs in observations}
     txn_by_id = {txn.transaction_id: txn for txn in transactions}

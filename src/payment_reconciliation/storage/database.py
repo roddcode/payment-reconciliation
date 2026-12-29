@@ -136,6 +136,13 @@ class Database:
             connection.close()
 
     @contextmanager
+    def read_snapshot(self) -> Iterator[sqlite3.Connection]:
+        """One deferred read transaction: every SELECT sees one WAL snapshot."""
+        with self.connection() as connection, connection:
+            connection.execute("BEGIN DEFERRED")
+            yield connection
+
+    @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         """One ``BEGIN IMMEDIATE`` boundary: commit all, or roll back all."""
         with self.connection() as connection:
@@ -503,12 +510,11 @@ class StatementRecord:
     imported_at: datetime
 
 
-def read_webhook_stats(database: Database) -> WebhookStats:
-    with database.connection() as connection:
-        row = connection.execute(
-            "SELECT accepted_count, replay_count, conflict_count"
-            " FROM webhook_stats WHERE singleton = 1"
-        ).fetchone()
+def read_webhook_stats_from_connection(connection: sqlite3.Connection) -> WebhookStats:
+    row = connection.execute(
+        "SELECT accepted_count, replay_count, conflict_count"
+        " FROM webhook_stats WHERE singleton = 1"
+    ).fetchone()
     if row is None:
         raise StorageError("stats_row_missing")
     return WebhookStats(
@@ -516,6 +522,11 @@ def read_webhook_stats(database: Database) -> WebhookStats:
         replay_count=cast("int", row[1]),
         conflict_count=cast("int", row[2]),
     )
+
+
+def read_webhook_stats(database: Database) -> WebhookStats:
+    with database.connection() as connection:
+        return read_webhook_stats_from_connection(connection)
 
 
 def read_statements(database: Database) -> tuple[StatementRecord, ...]:
@@ -567,13 +578,14 @@ def read_observations(database: Database) -> tuple[NotificationObservation, ...]
         return read_observations_from_connection(connection)
 
 
-def read_transactions(database: Database) -> tuple[FinancialTransaction, ...]:
-    with database.connection() as connection:
-        rows = connection.execute(
-            "SELECT transaction_id, statement_id, row_number, amount_minor, currency,"
-            " booked_on, reference_sha256, source_timestamp FROM transactions"
-            " ORDER BY statement_id, row_number"
-        ).fetchall()
+def read_transactions_from_connection(
+    connection: sqlite3.Connection,
+) -> tuple[FinancialTransaction, ...]:
+    rows = connection.execute(
+        "SELECT transaction_id, statement_id, row_number, amount_minor, currency,"
+        " booked_on, reference_sha256, source_timestamp FROM transactions"
+        " ORDER BY statement_id, row_number"
+    ).fetchall()
     return tuple(
         FinancialTransaction(
             transaction_id=cast(TransactionId, row[0]),
@@ -586,6 +598,11 @@ def read_transactions(database: Database) -> tuple[FinancialTransaction, ...]:
         )
         for row in rows
     )
+
+
+def read_transactions(database: Database) -> tuple[FinancialTransaction, ...]:
+    with database.connection() as connection:
+        return read_transactions_from_connection(connection)
 
 
 def read_scoped_transactions_from_connection(
@@ -762,36 +779,38 @@ def replace_reconciliation_outcomes(
         )
 
 
-def read_outcomes(
-    database: Database,
+def _validate_outcome_origin(origin: str | None) -> None:
+    if origin is not None and origin not in ("ingestion", "reconciliation"):
+        raise StorageError("origin_invalid")
+
+
+def read_outcomes_from_connection(
+    connection: sqlite3.Connection,
     *,
     origin: str | None = None,
 ) -> tuple[StoredOutcome, ...]:
-    """Read stored outcomes (optionally filtered by ``origin``) deterministically."""
-    if origin is not None and origin not in ("ingestion", "reconciliation"):
-        raise StorageError("origin_invalid")
-    with database.connection() as connection:
-        if origin is None:
-            outcome_rows = connection.execute(
-                "SELECT outcome_id, origin, outcome_class, reason_code, explanation,"
-                " delivery_id, created_at FROM outcomes ORDER BY created_at, outcome_id"
-            ).fetchall()
-        else:
-            outcome_rows = connection.execute(
-                "SELECT outcome_id, origin, outcome_class, reason_code, explanation,"
-                " delivery_id, created_at FROM outcomes WHERE origin = ?"
-                " ORDER BY created_at, outcome_id",
-                (origin,),
-            ).fetchall()
+    _validate_outcome_origin(origin)
+    if origin is None:
+        outcome_rows = connection.execute(
+            "SELECT outcome_id, origin, outcome_class, reason_code, explanation,"
+            " delivery_id, created_at FROM outcomes ORDER BY created_at, outcome_id"
+        ).fetchall()
+    else:
+        outcome_rows = connection.execute(
+            "SELECT outcome_id, origin, outcome_class, reason_code, explanation,"
+            " delivery_id, created_at FROM outcomes WHERE origin = ?"
+            " ORDER BY created_at, outcome_id",
+            (origin,),
+        ).fetchall()
 
-        obs_rows = connection.execute(
-            "SELECT outcome_id, observation_id, role FROM outcome_observations"
-            " ORDER BY outcome_id, observation_id"
-        ).fetchall()
-        txn_rows = connection.execute(
-            "SELECT outcome_id, transaction_id, role FROM outcome_transactions"
-            " ORDER BY outcome_id, transaction_id"
-        ).fetchall()
+    obs_rows = connection.execute(
+        "SELECT outcome_id, observation_id, role FROM outcome_observations"
+        " ORDER BY outcome_id, observation_id"
+    ).fetchall()
+    txn_rows = connection.execute(
+        "SELECT outcome_id, transaction_id, role FROM outcome_transactions"
+        " ORDER BY outcome_id, transaction_id"
+    ).fetchall()
 
     obs_by_outcome: dict[str, list[ObservationId]] = {}
     txn_by_outcome: dict[str, list[TransactionId]] = {}
@@ -823,6 +842,17 @@ def read_outcomes(
     )
 
 
+def read_outcomes(
+    database: Database,
+    *,
+    origin: str | None = None,
+) -> tuple[StoredOutcome, ...]:
+    """Read stored outcomes (optionally filtered by ``origin``) deterministically."""
+    _validate_outcome_origin(origin)
+    with database.connection() as connection:
+        return read_outcomes_from_connection(connection, origin=origin)
+
+
 __all__ = [
     "MAX_FILENAME_LENGTH",
     "Database",
@@ -841,11 +871,14 @@ __all__ = [
     "read_observations",
     "read_observations_from_connection",
     "read_outcomes",
+    "read_outcomes_from_connection",
     "read_scoped_transactions",
     "read_scoped_transactions_from_connection",
     "read_statements",
     "read_transactions",
+    "read_transactions_from_connection",
     "read_webhook_stats",
+    "read_webhook_stats_from_connection",
     "record_delivery",
     "record_statement",
     "replace_reconciliation_outcomes",

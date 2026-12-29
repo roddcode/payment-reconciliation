@@ -64,7 +64,7 @@ def create_app(
 
     @app.get("/api/summary")
     async def api_summary() -> JSONResponse:
-        snapshot = build_dashboard_snapshot(database)
+        snapshot = await asyncio.to_thread(build_dashboard_snapshot, database)
         return JSONResponse(
             {
                 "version": snapshot["version"],
@@ -78,7 +78,7 @@ def create_app(
 
     @app.get("/api/outcomes")
     async def api_outcomes() -> JSONResponse:
-        snapshot = build_dashboard_snapshot(database)
+        snapshot = await asyncio.to_thread(build_dashboard_snapshot, database)
         return JSONResponse(
             {
                 "reconciliation_outcomes": snapshot["reconciliation_outcomes"],
@@ -88,7 +88,7 @@ def create_app(
 
     @app.get("/", response_class=HTMLResponse)
     async def dashboard() -> HTMLResponse:
-        snapshot = build_dashboard_snapshot(database)
+        snapshot = await asyncio.to_thread(build_dashboard_snapshot, database)
         return HTMLResponse(render_dashboard_html(snapshot, demo_mode=demo_mode))
 
     @app.post(WEBHOOK_PATH)
