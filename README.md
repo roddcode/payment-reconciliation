@@ -1,21 +1,42 @@
-# payment-reconciliation
+<h1 align="center">payment-reconciliation</h1>
 
-**A payment notification is not a payment.**
+<p align="center"><b>A payment notification is not a payment.</b></p>
+
+<p align="center">
+  <a href="https://github.com/roddcode/payment-reconciliation/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/roddcode/payment-reconciliation/ci.yml?branch=main&style=for-the-badge&labelColor=1B2A30&color=0F6B4F&label=CI" alt="CI"></a>
+  <img src="https://img.shields.io/badge/python-3.12+-0F6B4F?style=for-the-badge&labelColor=1B2A30" alt="Python 3.12+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F6B4F?style=for-the-badge&labelColor=1B2A30" alt="Apache-2.0 license"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#guarantees-and-their-tests">Guarantees</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#limits-of-v01">Limits</a> ·
+  <a href="docs/SPEC.md">Specification</a>
+</p>
+
+<p align="center">English · <a href="README.es.md">Español</a></p>
 
 A wallet app says "you received S/ 25.00". That message can arrive twice, arrive late, be edited, or
-look exactly like another customer's payment. `payment-reconciliation` stores those notifications as
-claims, compares them with an independent bank or wallet statement (CSV), and reports what the
-evidence supports. When the evidence is not enough, it says so instead of guessing.
+look exactly like another customer's payment. `payment-reconciliation` treats it as a claim, compares
+it with an independent bank or wallet statement, and reports only what the evidence supports.
 
-It is a Python 3.12 command-line tool with an authenticated webhook, a SQLite database and a local
-dashboard. The matching is deterministic and never calls an LLM.
+The demo shows the difference. It sends **106 notifications that add up to S/ 2,783.00**, against a
+statement that holds S/ 70.00. The result:
 
-[Leer en español](README.es.md) · [Specification](docs/SPEC.md) ·
-[Architecture](docs/ARCHITECTURE.md) · [Limitations](docs/LIMITATIONS.md) · [Security](SECURITY.md)
+| Amount | What the evidence supports |
+| --- | --- |
+| **S/ 50.00** | Proven: two payments, each tied to its own statement row |
+| **S/ 20.00** | The money is there, but nothing shows who paid which row |
+| **S/ 40.00** | Notified, with no money behind it |
 
 ![Local dashboard after the demo: S/ 50.00 corroborated, S/ 40.00 pending evidence, 99 retries without effect and S/ 20.00 ambiguous](docs/assets/dashboard.png)
 
-*The dashboard after the demo. All data is synthetic.*
+*The local dashboard after the demo. All data is synthetic.*
+
+It is a Python command-line tool with an authenticated webhook, a SQLite database and a local
+dashboard. The matching is deterministic and never calls an LLM.
 
 ## Quick start
 
@@ -32,11 +53,11 @@ uv run payment-reconciliation demo
 Open `http://127.0.0.1:8000/`. The demo needs no configuration and no credentials. To print the
 result in the terminal without starting a server, add `--no-serve`.
 
-The demo runs five situations that break a naive "notification = sale" reader:
+The demo covers five situations where "notification = sale" goes wrong:
 
 | Situation | What arrives | What it reports |
 | --- | --- | --- |
-| Retry storm | The same S/ 25.00 notification, 100 times at once | One payment, 99 retries without effect |
+| Retry storm | The same S/ 25.00 notification, delivered 100 times concurrently | One payment, 99 retries without effect |
 | Two real payments, same amount | Another S/ 25.00 with a different reference | A second payment, not a duplicate |
 | Notification without money | S/ 40.00 that the statement does not contain | `UNMATCHED`, shown as "Uncorroborated" |
 | Indistinguishable payments | Two S/ 10.00 notifications, two S/ 10.00 rows, no reference | `AGGREGATE_AMBIGUOUS`: S/ 20.00 balances, nobody is paired |
@@ -109,8 +130,12 @@ flowchart LR
 
 Notifications and statement rows are stored separately, and no notification can confirm itself.
 Amounts are integer cents. Writes run in `BEGIN IMMEDIATE` transactions, so simultaneous retries wait
-their turn. The candidate matching reuses a vendored copy of `tieout` 0.1.0; this project decides
-what each candidate is allowed to prove. See [Architecture](docs/ARCHITECTURE.md).
+their turn. See [Architecture](docs/ARCHITECTURE.md).
+
+The arithmetic comes from [`tieout`](https://pypi.org/project/tieout/) 0.1.0, copied into the
+repository with its license and every local change recorded. Its matches are only candidates. `tieout`
+breaks some ties by date, which is reasonable for ledgers and wrong as proof of payment, so this
+project decides what each candidate is allowed to prove.
 
 ## Prior art
 
@@ -159,7 +184,9 @@ uv run pytest
 uv run python benchmarks/bench_reconciliation.py
 ```
 
-The tests run offline and need no credentials. The benchmark reconciles 1,250 synthetic records (650
+The tests run offline and need no credentials. One of them generates random sets of amounts, counts by
+brute force how many ways they balance, and fails if the engine calls a set ambiguous when more than
+one explanation fits. The benchmark reconciles 1,250 synthetic records (650
 notifications and 600 statement rows) and must produce 500 matches, 50 ambiguous groups and 50
 unmatched results. It prints the elapsed time, which depends on your machine.
 

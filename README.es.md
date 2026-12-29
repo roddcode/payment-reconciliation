@@ -1,21 +1,43 @@
-# payment-reconciliation
+<h1 align="center">payment-reconciliation</h1>
 
-**Una notificación de pago no es un pago.**
+<p align="center"><b>Una notificación de pago no es un pago.</b></p>
+
+<p align="center">
+  <a href="https://github.com/roddcode/payment-reconciliation/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/roddcode/payment-reconciliation/ci.yml?branch=main&style=for-the-badge&labelColor=1B2A30&color=0F6B4F&label=CI" alt="CI"></a>
+  <img src="https://img.shields.io/badge/python-3.12+-0F6B4F?style=for-the-badge&labelColor=1B2A30" alt="Python 3.12+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0F6B4F?style=for-the-badge&labelColor=1B2A30" alt="Licencia Apache-2.0"></a>
+</p>
+
+<p align="center">
+  <a href="#inicio-rápido">Inicio rápido</a> ·
+  <a href="#garantías-y-sus-pruebas">Garantías</a> ·
+  <a href="#cómo-funciona">Cómo funciona</a> ·
+  <a href="#límites-de-v01">Límites</a> ·
+  <a href="docs/SPEC.md">Especificación</a>
+</p>
+
+<p align="center"><a href="README.md">English</a> · Español</p>
 
 Una billetera digital avisa "recibiste S/ 25.00". Ese mensaje puede llegar dos veces, llegar tarde,
-estar alterado o ser idéntico al pago de otro cliente. `payment-reconciliation` guarda esas
-notificaciones como afirmaciones, las compara con un estado de cuenta independiente (CSV) y reporta
-lo que la evidencia permite sostener. Cuando no alcanza, lo dice en lugar de adivinar.
+estar alterado o ser idéntico al pago de otro cliente. `payment-reconciliation` lo trata como una
+afirmación, lo compara con un estado de cuenta independiente y reporta solo lo que la evidencia
+permite sostener.
 
-Es una herramienta de línea de comandos en Python 3.12, con un webhook autenticado, una base SQLite y
-un dashboard local. La conciliación es determinista y nunca llama a un LLM.
+La demo muestra la diferencia. Envía **106 notificaciones que suman S/ 2,783.00**, contra un estado de
+cuenta que tiene S/ 70.00. El resultado:
 
-[Read in English](README.md) · [Especificación](docs/SPEC.md) ·
-[Arquitectura](docs/ARCHITECTURE.md) · [Limitaciones](docs/LIMITATIONS.md) · [Seguridad](SECURITY.md)
+| Monto | Qué permite sostener la evidencia |
+| --- | --- |
+| **S/ 50.00** | Demostrado: dos pagos, cada uno unido a su propia fila |
+| **S/ 20.00** | El dinero está, pero nada muestra quién pagó cada fila |
+| **S/ 40.00** | Notificado, sin dinero que lo respalde |
 
 ![Dashboard local después de la demo: S/ 50.00 corroborados, S/ 40.00 sin evidencia, 99 reintentos sin efecto y S/ 20.00 ambiguos](docs/assets/dashboard.png)
 
-*El dashboard después de la demo. Todos los datos son sintéticos.*
+*El dashboard local después de la demo. Todos los datos son sintéticos.*
+
+Es una herramienta de línea de comandos en Python, con un webhook autenticado, una base SQLite y un
+dashboard local. La conciliación es determinista y nunca llama a un LLM.
 
 ## Inicio rápido
 
@@ -32,11 +54,11 @@ uv run payment-reconciliation demo
 Abre `http://127.0.0.1:8000/`. La demo no necesita configuración ni credenciales. Para ver el
 resultado en la terminal sin iniciar un servidor, agrega `--no-serve`.
 
-La demo ejecuta cinco situaciones en las que falla un lector que asume "notificación = venta":
+La demo cubre cinco situaciones en las que falla la idea de "notificación = venta":
 
 | Situación | Qué llega | Qué reporta |
 | --- | --- | --- |
-| Tormenta de reintentos | La misma notificación de S/ 25.00, 100 veces a la vez | Un pago y 99 reintentos sin efecto |
+| Tormenta de reintentos | La misma notificación de S/ 25.00, entregada 100 veces en paralelo | Un pago y 99 reintentos sin efecto |
 | Dos pagos reales, mismo monto | Otros S/ 25.00 con una referencia distinta | Un segundo pago, no un duplicado |
 | Notificación sin dinero | S/ 40.00 que no aparecen en el estado de cuenta | `UNMATCHED`, que se muestra como "Uncorroborated" |
 | Pagos indistinguibles | Dos notificaciones y dos filas de S/ 10.00, sin referencia | `AGGREGATE_AMBIGUOUS`: S/ 20.00 cuadran, nadie se empareja |
@@ -110,9 +132,13 @@ flowchart LR
 
 Las notificaciones y las filas del estado de cuenta se guardan por separado, y ninguna notificación
 puede confirmarse a sí misma. Los montos son céntimos enteros. Las escrituras usan transacciones
-`BEGIN IMMEDIATE`, por lo que los reintentos simultáneos esperan su turno. La búsqueda de candidatos
-reutiliza una copia incluida de `tieout` 0.1.0; este proyecto decide qué puede demostrar cada
-candidato. Más en [Arquitectura](docs/ARCHITECTURE.md).
+`BEGIN IMMEDIATE`, por lo que los reintentos simultáneos esperan su turno. Más en
+[Arquitectura](docs/ARCHITECTURE.md).
+
+La aritmética viene de [`tieout`](https://pypi.org/project/tieout/) 0.1.0, copiado en el repositorio
+con su licencia y cada cambio local registrado. Sus coincidencias son solo candidatos. `tieout`
+desempata algunos casos por fecha, algo razonable para libros contables pero no como prueba de un
+pago, así que este proyecto decide qué puede demostrar cada candidato.
 
 ## Trabajo previo
 
@@ -163,7 +189,9 @@ uv run pytest
 uv run python benchmarks/bench_reconciliation.py
 ```
 
-Las pruebas corren sin red y sin credenciales. El benchmark concilia 1,250 registros sintéticos (650
+Las pruebas corren sin red y sin credenciales. Una de ellas genera conjuntos de montos al azar, cuenta
+por fuerza bruta de cuántas formas cuadran y falla si el motor llama ambiguo a un conjunto con más de
+una explicación posible. El benchmark concilia 1,250 registros sintéticos (650
 notificaciones y 600 filas) y debe producir 500 coincidencias, 50 grupos ambiguos y 50 resultados sin
 respaldo. Imprime el tiempo transcurrido, que depende de tu máquina.
 
