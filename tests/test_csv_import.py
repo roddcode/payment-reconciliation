@@ -283,6 +283,46 @@ def test_unknown_provider_is_rejected(database: Database) -> None:
     assert _count(database, "statements") == 0
 
 
+@pytest.mark.parametrize(
+    ("rows", "row_number"),
+    [
+        (("2026-05-01,25.00,PEN,", "2026-05-02,10.00,PEN,yape"), 2),
+        (("2026-05-01,25.00,PEN,yape", "2026-05-02,10.00,PEN,"), 2),
+        (
+            (
+                "2026-05-01,25.00,PEN,",
+                "2026-05-02,10.00,PEN,",
+                "2026-05-03,10.00,PEN,yape",
+            ),
+            3,
+        ),
+    ],
+)
+def test_statement_cannot_mix_blank_and_named_provider_cells(
+    database: Database, rows: tuple[str, ...], row_number: int
+) -> None:
+    raw = _csv(rows, header="date,amount,currency,provider")
+    with pytest.raises(CsvStatementError) as error:
+        import_statement(database, filename="mixed-blank-provider.csv", raw_bytes=raw)
+    assert error.value.code == "csv_bad_provider"
+    assert error.value.row_number == row_number
+    assert _count(database, "statements") == 0
+    assert _count(database, "transactions") == 0
+
+
+def test_statement_with_blank_provider_on_every_row_stays_unknown_scope(
+    database: Database,
+) -> None:
+    raw = _csv(
+        ("2026-05-01,25.00,PEN,", "2026-05-02,10.00,PEN,"),
+        header="date,amount,currency,provider",
+    )
+    result = import_statement(database, filename="all-blank-provider.csv", raw_bytes=raw)
+    assert result.row_count == 2
+    assert read_statements(database)[0].provider is None
+    assert _count(database, "transactions") == 2
+
+
 def test_a_statement_cannot_mix_provider_scopes(database: Database) -> None:
     raw = _csv(
         ("2026-05-01,25.00,PEN,yape", "2026-05-02,10.00,PEN,plin"),

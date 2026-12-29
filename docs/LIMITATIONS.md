@@ -31,6 +31,10 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
   collector sent the HTTP request; it never proves that funds settled.
 - **Manual obligation linking:** The `obligations` table exists in the schema as an independent
   commercial dimension, but v0.1 does not ship ERP/SUNAT invoicing or automated sales matching.
+- **Ordered date filters and homogeneous statement scope:** `reconcile` rejects `--date-from`
+  later than `--date-to` before opening SQLite (equal dates remain valid), and a CSV statement
+  must use one provider scope across all rows: either all blank/unknown or the same named
+  provider. Mixing blank and named provider cells rejects the whole file.
 - **Scoped runs keep boundary-crossing outcomes intact:** A `reconcile` filtered by provider or
   date range preserves any existing outcome that has both in-scope and out-of-scope members (for
   example a cross-midnight match). Its in-scope members are not recomputed; unrelated in-scope
@@ -38,6 +42,8 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
 
 ## Operational scope
 
+- **No demo overwrite:** `demo --db` creates a new SQLite file and refuses an existing path with
+  exit code `2`; omit `--db` for an ephemeral database.
 - **Single local SQLite file:** Designed for single-node local or small-business operation in WAL
   mode, not multi-tenant SaaS or distributed horizontal scaling.
 - **No user authentication or retention/delete CLI:** The dashboard is intended for local or

@@ -65,6 +65,9 @@ Para ejecutar la demo sin levantar el servidor HTTP:
 uv run payment-reconciliation demo --no-serve
 ```
 
+`demo --db <ruta>` crea una base nueva y rechaza una ruta existente con código de salida `2`;
+omití `--db` para usar una base temporal nueva.
+
 ## Comandos de la CLI
 
 ```bash
@@ -87,6 +90,12 @@ uv run payment-reconciliation export --db payments.sqlite3 --format json --outpu
 > tiene miembros dentro y fuera del filtro (por ejemplo una coincidencia que cruza la medianoche),
 > el resultado completo se conserva intacto y sus miembros dentro del filtro no se recalculan; los
 > demás miembros dentro del filtro sí se recalculan.
+
+> **Validación de entrada:** `reconcile` rechaza `--date-from` posterior a `--date-to` con código
+> de salida `2` antes de abrir SQLite; fechas iguales son válidas. `import-csv` exige un único
+> alcance de proveedor por estado de cuenta: o todas las filas están vacías (alcance desconocido)
+> o todas nombran al mismo proveedor. Mezclar celdas de proveedor vacías y con nombre rechaza el
+> archivo completo.
 
 > **Nota de seguridad:** `PAYRECON_WEBHOOK_TOKEN` (`Authorization: Bearer <token>`) demuestra un
 > **emisor autorizado**, nunca fondos liquidados. Consulta la guía de integración en

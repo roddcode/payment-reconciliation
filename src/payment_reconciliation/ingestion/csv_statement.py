@@ -199,14 +199,12 @@ def _parse_row(
 
 
 def _statement_provider(rows: tuple[_StatementRow, ...]) -> Provider | None:
-    """One scope per statement; divergent providers are an explicit rejection."""
-    provider: Provider | None = None
-    for row in rows:
-        if row.provider is None:
-            continue
-        if provider is None:
-            provider = row.provider
-        elif provider != row.provider:
+    """One scope per statement; divergent or mixed providers are rejected."""
+    if not rows:
+        return None
+    provider = rows[0].provider
+    for row in rows[1:]:
+        if row.provider != provider:
             raise CsvStatementError("csv_bad_provider", row.row_number)
     return provider
 

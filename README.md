@@ -63,6 +63,9 @@ To run the demo without starting the HTTP server:
 uv run payment-reconciliation demo --no-serve
 ```
 
+`demo --db <path>` creates a new database and refuses an existing path with exit code `2`;
+omit `--db` to use a fresh temporary database.
+
 ## CLI commands
 
 ```bash
@@ -84,6 +87,11 @@ uv run payment-reconciliation export --db payments.sqlite3 --format json --outpu
 > outcomes whose members fall inside the filter. If an existing outcome has members both inside
 > and outside the filter (for example a cross-midnight match), the whole outcome is kept intact
 > and its in-scope members are not recomputed; unrelated in-scope members are still recomputed.
+
+> **Input validation:** `reconcile` rejects `--date-from` later than `--date-to` with exit code
+> `2` before opening SQLite; equal dates are valid. `import-csv` requires one provider scope per
+> statement: either every row is blank (unknown scope) or every row names the same provider.
+> Mixing blank and named provider cells rejects the whole file.
 
 > **Security reminder:** `PAYRECON_WEBHOOK_TOKEN` (`Authorization: Bearer <token>`) proves an
 > **authorized sender**, never settled funds. See

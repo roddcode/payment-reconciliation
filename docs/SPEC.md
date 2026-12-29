@@ -1,4 +1,4 @@
-# Payment Reconciliation — public specification (v0.1)
+# Payment Reconciliation: public specification (v0.1)
 
 A payment notification is not a payment. This project ingests wallet payment
 notifications, corroborates them against an independent financial statement, and
@@ -145,16 +145,16 @@ but it never corroborates funds and never changes a financial outcome.
 
 Definitions:
 
-- `source_timestamp` — the time the provider declares for the payment. Absent on
+- `source_timestamp`: the time the provider declares for the payment. Absent on
   transports that only report a device/collector clock.
-- `observed_at` — the instant we store for an observation, taken from the
+- `observed_at`: the instant we store for an observation, taken from the
   collector's clock. For the Android transport this is the collector's
   `occurred_at`, which is a collector wall clock, **not** a provider timestamp.
-- `observed_on` — the observation's **local calendar date**: the date component
+- `observed_on`: the observation's **local calendar date**: the date component
   of the collector's wall-clock value exactly as reported, captured at ingestion
   before any UTC normalization. Late-evening local payments therefore keep their
   local date.
-- `received_at` — the time our server accepted the delivery, from our own clock.
+- `received_at`: the time our server accepted the delivery, from our own clock.
 
 Calendar dates and instants are kept apart:
 
@@ -362,7 +362,7 @@ operation with a deterministic result.
 | `date` | `YYYY-MM-DD` statement calendar date, stored as `booked_on`; never derived from an instant |
 | `amount` | decimal string, `Decimal`-parsed, strictly positive with at most two decimal places, converted exactly to `amount_minor` |
 | `currency` | ISO 4217 uppercase; v0.1 supports `PEN` and rejects other codes as unsupported rather than guessing |
-| `provider` | optional parser namespace (`yape` / `plin`), stored on the statement; the only source of statement-side reference scope. Missing means **unknown scope** |
+| `provider` | optional parser namespace (`yape` / `plin`), stored on the statement; the only source of statement-side reference scope. Missing or blank means **unknown scope**. Every row must share one scope: all blank/unknown or the same named provider; mixing blank and named cells or different providers rejects the whole file as `csv_bad_provider` at the first divergent row |
 | `reference` | optional opaque token; after trimming and collapsing whitespace an empty value is `NULL`, never the hash of an empty string; otherwise normalized uppercase and stored as `reference_sha256` only |
 | `timestamp` | optional real statement instant, UTC ISO-8601, stored as `transactions.source_timestamp`; when present it enables intraday narrowing |
 | Statement identity | `statement_id = "stmt_" + sha256(exact file bytes)[:32]`, with the full digest in `content_sha256 UNIQUE` |
@@ -374,8 +374,11 @@ operation with a deterministic result.
 
 Statement-side reference scope is inherited by its rows: a transaction's
 reference scope is its statement's `provider`, and a statement with no
-`provider` gives its rows unknown scope. Reference equality is inadmissible in
-that case (`SCOPE_UNKNOWN` in [§8.2](#82-outcome-semantics)), so an unknown
+`provider` gives its rows unknown scope. Blank provider cells and named
+providers are distinct scopes regardless of ordering, so mixing them is
+rejected rather than widening the statement scope; a header-only file has no
+rows and no provider scope. Reference equality is inadmissible in the unknown
+scope case (`SCOPE_UNKNOWN` in [§8.2](#82-outcome-semantics)), so an unknown
 scope can never produce a reference-based match.
 
 Consequence to be honest about: a statement exported twice with different bytes
@@ -644,7 +647,7 @@ primary key constrained to `1`, so a second row cannot exist.
 | `202` accepted | `accepted_count += 1` |
 | `200` replay | `replay_count += 1` |
 | `409` conflict | `conflict_count += 1` |
-| `400`, `401`, `413`, `422` | none — malformed and unauthenticated requests are never counted |
+| `400`, `401`, `413`, `422` | none: malformed and unauthenticated requests are never counted |
 
 A retry changes telemetry only: a replay writes no evidence row, and a conflict
 writes at most one exception row for its distinct payload hash while leaving the
@@ -720,8 +723,8 @@ The locked rules:
    cohort whose members form a **single complete, balanced member set** (1:1,
    1:N, and N:1 sums, every member used exactly once, totals equal per currency)
    is `AGGREGATE_AMBIGUOUS` with `AGGREGATE_TOTALS_MATCH`. Inside that one set the
-   only remaining freedom is **permutation** — which observation pairs with which
-   row — and permutations are not evidence: no `MATCHED` role is written and no
+   only remaining freedom is **permutation** (which observation pairs with which
+   row), and permutations are not evidence: no `MATCHED` role is written and no
    pairing is reported. The group check is arithmetic over the member multiset,
    so it never depends on the library returning an identity permutation, on the
    order a search visits candidates, or on any pairing the library happens to
@@ -738,8 +741,8 @@ The locked rules:
 9. **Explicit contradictions only.** The contradiction set is closed: a shared
    reference with an incompatible amount or currency, an unknown provider format,
    a malformed or unsupported payload, and a recorded event-id conflict. Nothing
-   else — including near-in-time rows and cross-currency rows without a shared
-   reference — is ever labelled `CONTRADICTORY`.
+   else (including near-in-time rows and cross-currency rows without a shared
+   reference) is ever labelled `CONTRADICTORY`.
 
 ### 8.2 Outcome semantics
 
@@ -748,8 +751,8 @@ dashboard may display:
 
 | Class | Alias by direction | Meaning | Membership roles written |
 | --- | --- | --- | --- |
-| `UNAMBIGUOUS_MATCH` | — | exactly one observation and exactly one independent transaction, linked by a unique mutual shared reference with exact amount and currency in a known scope and admissible time | one observation `MATCHED`, one transaction `MATCHED` |
-| `AGGREGATE_AMBIGUOUS` | — | the cohort forms a single complete, balanced member set (1:1 / 1:N / N:1 arithmetic), so only permutation inside that set is undetermined | every member `MEMBER`, nothing `MATCHED` |
+| `UNAMBIGUOUS_MATCH` | none | exactly one observation and exactly one independent transaction, linked by a unique mutual shared reference with exact amount and currency in a known scope and admissible time | one observation `MATCHED`, one transaction `MATCHED` |
+| `AGGREGATE_AMBIGUOUS` | none | the cohort forms a single complete, balanced member set (1:1 / 1:N / N:1 arithmetic), so only permutation inside that set is undetermined | every member `MEMBER`, nothing `MATCHED` |
 | `UNMATCHED` | `UNCORROBORATED` when an observation has no backing; `UNMATCHED` when a statement row has no observation | one side exists without the other, no admissible candidate exists, or several complete member sets compete and none is proven | the affected members `MEMBER` |
 | `CONTRADICTORY` | `REJECTED` for malformed or unknown payloads | an incompatible amount or currency behind a shared non-empty reference, or a recorded ingestion exception; a currency difference without a shared reference is never this class | members as listed per reason code |
 
@@ -797,7 +800,7 @@ Reading the table:
   a pair.
 - **S3** is the duplicate-10.00 2×2: two equal observations and two equal rows
   with no distinguishing reference. There is exactly **one** complete, balanced
-  member set — all four members, 10.00 + 10.00 on each side — and the only
+  member set (all four members, 10.00 + 10.00 on each side), and the only
   freedom inside it is which observation pairs with which row. A permutation is
   not a competing member set and is not evidence, so the answer is
   unequivocally `AGGREGATE_AMBIGUOUS`: nothing is paired, no `MATCHED` role is
@@ -817,7 +820,7 @@ Reading the table:
   decisive is the shared non-empty reference or its absence.
 - **S8** is the competing-member-set case, and the contrast with S3 is the point
   of the table: the same totals can be explained by two genuinely different
-  groupings — {10.00, 20.00} against 30.00 with {30.00, 40.00} against 70.00, or
+  groupings ({10.00, 20.00} against 30.00 with {30.00, 40.00} against 70.00, or
   30.00 alone against 30.00 with {10.00, 20.00, 40.00} against 70.00. Two or more
   complete member sets compete, none is proven, and no set is complete on the
   remaining evidence, so the cohort is unresolved (`SUBSET_EXHAUSTED`) rather
@@ -836,6 +839,16 @@ Reading the table:
 | `payment_reconciliation.api` | available now; authenticated webhook (`POST /webhooks/android-message487`), live HTML dashboard (`GET /`), and JSON endpoints (`/api/summary`, `/api/outcomes`, `/health`) |
 | `payment-reconciliation` console script | available now (`payment_reconciliation.cli:main`): `demo`, `serve`, `import-csv`, `reconcile`, `export` |
 | `docs/SPEC.md` | this file |
+
+CLI safety rules:
+
+- `demo --db <path>` claims an explicit path with exclusive creation and refuses
+  an existing database with exit code `2` without modifying its schema or rows.
+  Omitting `--db` keeps the fresh temporary database path.
+- `reconcile` validates `--date-from` and `--date-to` immediately after parsing
+  and rejects `--date-from` later than `--date-to` with exit code `2` before
+  opening SQLite; equal dates remain valid.
+- `import-csv` enforces the homogeneous statement provider scope in [§6](#6-csv-statement-import-contract).
 
 ## 10. AndroidMessage487 transport path
 

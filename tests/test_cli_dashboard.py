@@ -13,7 +13,9 @@ Specifically verifies:
 from __future__ import annotations
 
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -47,6 +49,11 @@ from payment_reconciliation.storage import (
 )
 
 RUNNER = CliRunner()
+
+
+def _db_snapshot(db_path: Path) -> tuple[str, ...]:
+    with closing(sqlite3.connect(db_path)) as connection:
+        return tuple(connection.iterdump())
 
 
 def _make_payload(
@@ -344,6 +351,110 @@ def test_cli_demo_import_reconcile_and_export(tmp_path: Path) -> None:
     res_rec = RUNNER.invoke(cli_app, ["reconcile", "--db", str(fresh_db), "--provider", "yape"])
     assert res_rec.exit_code == 0, res_rec.output
     assert "NO_NOTIFICATION" in res_rec.output
+
+
+def test_cli_demo_refuses_to_overwrite_existing_database_without_touching_it(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "[red]existing-demo.sqlite3"
+    run_flagship_demo(Database(db_path))
+    before = _db_snapshot(db_path)
+
+    res = RUNNER.invoke(cli_app, ["demo", "--db", str(db_path), "--no-serve"])
+
+    assert res.exit_code == 2
+    assert res.stdout == f"Refusing to overwrite existing database: {db_path}\n"
+    assert res.stderr == ""
+    assert _db_snapshot(db_path) == before
+
+
+def test_cli_demo_default_database_is_a_fresh_ephemeral_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ephemeral = tmp_path / "ephemeral"
+
+    def _mkdtemp(*, prefix: str = "") -> str:
+        ephemeral.mkdir()
+        return str(ephemeral)
+
+    monkeypatch.setattr("payment_reconciliation.cli.tempfile.mkdtemp", _mkdtemp)
+    res = RUNNER.invoke(cli_app, ["demo", "--no-serve"])
+
+    assert res.exit_code == 0, res.output
+    assert "S/ 50.00" in res.stdout
+    assert res.stderr == ""
+    assert (ephemeral / "demo.sqlite3").exists()
+
+
+def test_cli_reconcile_rejects_reversed_date_range_before_creating_missing_db(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "missing-range.sqlite3"
+
+    res = RUNNER.invoke(
+        cli_app,
+        [
+            "reconcile",
+            "--db",
+            str(db_path),
+            "--date-from",
+            "2026-05-02",
+            "--date-to",
+            "2026-05-01",
+        ],
+    )
+
+    assert res.exit_code == 2
+    assert res.stdout == "Invalid date range: --date-from must be on or before --date-to.\n"
+    assert res.stderr == ""
+    assert not db_path.exists()
+
+
+def test_cli_reconcile_rejects_reversed_date_range_without_touching_existing_db(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "existing-range.sqlite3"
+    run_flagship_demo(Database(db_path))
+    before = _db_snapshot(db_path)
+
+    res = RUNNER.invoke(
+        cli_app,
+        [
+            "reconcile",
+            "--db",
+            str(db_path),
+            "--date-from",
+            "2026-05-02",
+            "--date-to",
+            "2026-05-01",
+        ],
+    )
+
+    assert res.exit_code == 2
+    assert res.stdout == "Invalid date range: --date-from must be on or before --date-to.\n"
+    assert res.stderr == ""
+    assert _db_snapshot(db_path) == before
+
+
+def test_cli_reconcile_accepts_equal_date_bounds(tmp_path: Path) -> None:
+    db_path = tmp_path / "equal-range.sqlite3"
+
+    res = RUNNER.invoke(
+        cli_app,
+        [
+            "reconcile",
+            "--db",
+            str(db_path),
+            "--date-from",
+            "2026-05-01",
+            "--date-to",
+            "2026-05-01",
+        ],
+    )
+
+    assert res.exit_code == 0, res.output
+    assert res.stderr == ""
+    assert db_path.exists()
 
 
 def test_cli_serve_fails_closed_without_webhook_token(

@@ -48,6 +48,18 @@ The five domain identities never collapse into one another:
 6. **Unmatched:** Remaining observations become `NO_FINANCIAL_BACKING` or `NO_CANDIDATE_IN_WINDOW`;
    remaining statement rows become `NO_NOTIFICATION`.
 
+## Command safety and statement scope
+
+- **Exclusive demo database creation:** `demo --db` claims an explicit SQLite path with exclusive
+  creation and refuses an existing path with exit code `2` without touching its schema, rows, or
+  counters. Omitting `--db` keeps the fresh temporary database path.
+- **Ordered date range before SQLite:** `reconcile` parses `--date-from` and `--date-to`, rejects
+  `--date-from` later than `--date-to` with exit code `2`, and only then opens SQLite. Equal dates
+  remain valid.
+- **Homogeneous statement provider scope:** CSV import derives one provider scope across every
+  data row. Blank cells and named providers are distinct scopes regardless of ordering, so mixing
+  them rejects the whole file as `csv_bad_provider` without widening the statement scope.
+
 ## Concurrency, isolation, and privacy
 
 - **Single-writer transactions:** Every write path (webhook delivery, CSV import, reconciliation

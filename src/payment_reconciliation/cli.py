@@ -186,7 +186,13 @@ def _print_snapshot(snapshot: dict[str, Any], *, console: Console) -> None:
 def demo(
     db: Annotated[
         Path | None,
-        typer.Option("--db", help="Optional SQLite path; defaults to a fresh temporary database."),
+        typer.Option(
+            "--db",
+            help=(
+                "Optional new SQLite path; defaults to a fresh temporary database; "
+                "an existing path is refused."
+            ),
+        ),
     ] = None,
     host: Annotated[
         str, typer.Option("--host", help="Bind host for the live dashboard.")
@@ -206,8 +212,16 @@ def demo(
         db_path = tmp_dir / "demo.sqlite3"
     else:
         db_path = db
-        if db_path.exists():
-            db_path.unlink()
+        try:
+            fd = os.open(db_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            _console.print(
+                f"Refusing to overwrite existing database: {db_path}",
+                markup=False,
+                soft_wrap=True,
+            )
+            raise typer.Exit(code=2) from None
+        os.close(fd)
 
     database = Database(db_path)
     snapshot = run_flagship_demo(database)
@@ -246,7 +260,7 @@ def import_csv_cmd(
     csv_path: Annotated[Path, typer.Argument(help="Path to the financial statement CSV file.")],
     db: Annotated[Path, typer.Option("--db", help="SQLite database path.")] = DEFAULT_DB,
 ) -> None:
-    """Atomically and idempotently import an independent financial statement CSV."""
+    """Atomically and idempotently import a homogeneous-provider statement CSV."""
     if not csv_path.is_file():
         _console.print(f"[red]File not found:[/red] {csv_path}")
         raise typer.Exit(code=2)
@@ -276,11 +290,17 @@ def reconcile(
     ] = None,
     date_from: Annotated[
         str | None,
-        typer.Option("--date-from", help="Optional inclusive start date (YYYY-MM-DD)."),
+        typer.Option(
+            "--date-from",
+            help="Optional inclusive start date (YYYY-MM-DD), not after --date-to.",
+        ),
     ] = None,
     date_to: Annotated[
         str | None,
-        typer.Option("--date-to", help="Optional inclusive end date (YYYY-MM-DD)."),
+        typer.Option(
+            "--date-to",
+            help="Optional inclusive end date (YYYY-MM-DD), not before --date-from.",
+        ),
     ] = None,
     window_minutes: Annotated[
         int,
@@ -294,6 +314,11 @@ def reconcile(
     except ValueError:
         _console.print("[red]Invalid date format:[/red] expected YYYY-MM-DD.")
         raise typer.Exit(code=2) from None
+    if start_date is not None and end_date is not None and start_date > end_date:
+        _console.print(
+            "[red]Invalid date range:[/red] --date-from must be on or before --date-to."
+        )
+        raise typer.Exit(code=2)
 
     database = Database(db)
     database.initialize()
