@@ -73,6 +73,7 @@ exclude = ["/docs/WRITING_NOTES.md"]
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra --strict-config --strict-markers"
 
 [tool.mypy]
