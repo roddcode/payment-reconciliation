@@ -31,6 +31,10 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
   collector sent the HTTP request; it never proves that funds settled.
 - **Manual obligation linking:** The `obligations` table exists in the schema as an independent
   commercial dimension, but v0.1 does not ship ERP/SUNAT invoicing or automated sales matching.
+- **Scoped runs keep boundary-crossing outcomes intact:** A `reconcile` filtered by provider or
+  date range preserves any existing outcome that has both in-scope and out-of-scope members (for
+  example a cross-midnight match). Its in-scope members are not recomputed; unrelated in-scope
+  members are still recomputed.
 
 ## Operational scope
 

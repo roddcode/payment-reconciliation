@@ -4,7 +4,7 @@
 
 `payment-reconciliation` es un motor determinista en Python orientado a evidencia para ingerir
 notificaciones de billeteras digitales, corroborarlas contra estados de cuenta CSV independientes
-y reportar resultados explícitos de conciliación — usando **SQLite WAL**, **cero LLMs en tiempo
+y reportar resultados explícitos de conciliación usando **SQLite WAL**, **cero LLMs en tiempo
 de ejecución (`$0.00` en inferencia)** y **sin adivinar ante ambigüedad**.
 
 > [Read in English (README.md)](README.md) · [Especificación pública](docs/SPEC.md) ·
@@ -81,6 +81,12 @@ uv run payment-reconciliation reconcile --db payments.sqlite3 --provider yape --
 # 4. Exportar resultados y contadores en JSON o CSV (cero PII)
 uv run payment-reconciliation export --db payments.sqlite3 --format json --output outcomes.json
 ```
+
+> **Conciliación acotada:** `reconcile --provider` o `--date-from`/`--date-to` reemplaza solo los
+> resultados de conciliación cuyos miembros caen dentro del filtro. Si un resultado existente
+> tiene miembros dentro y fuera del filtro (por ejemplo una coincidencia que cruza la medianoche),
+> el resultado completo se conserva intacto y sus miembros dentro del filtro no se recalculan; los
+> demás miembros dentro del filtro sí se recalculan.
 
 > **Nota de seguridad:** `PAYRECON_WEBHOOK_TOKEN` (`Authorization: Bearer <token>`) demuestra un
 > **emisor autorizado**, nunca fondos liquidados. Consulta la guía de integración en

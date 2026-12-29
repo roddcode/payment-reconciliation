@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
+from itertools import batched
 from pathlib import Path
 from typing import Final, cast
 
@@ -679,6 +680,11 @@ class StoredOutcome:
     transaction_ids: tuple[TransactionId, ...]
     role: str | None
 
+    def within(self, observations: set[ObservationId], transactions: set[TransactionId]) -> bool:
+        return observations.issuperset(self.observation_ids) and transactions.issuperset(
+            self.transaction_ids
+        )
+
 
 def replace_reconciliation_outcomes_in_connection(
     connection: sqlite3.Connection,
@@ -690,41 +696,28 @@ def replace_reconciliation_outcomes_in_connection(
     """Replace ``origin = 'reconciliation'`` outcomes inside an open transaction.
 
     When ``examined_observation_ids`` or ``examined_transaction_ids`` is given
-    (a scoped/period run), only reconciliation outcomes referencing those
-    examined members are replaced; outcomes for other scopes or periods remain
+    (a scoped/period run), only outcomes entirely within the examined membership
+    are replaced; outcomes spanning other scopes or periods remain
     untouched. ``origin = 'ingestion'`` rows are never modified or deleted.
     """
     if examined_observation_ids is None and examined_transaction_ids is None:
         connection.execute("DELETE FROM outcomes WHERE origin = 'reconciliation'")
     else:
-        affected_ids: set[str] = set()
-        obs_ids = tuple(examined_observation_ids or ())
-        txn_ids = tuple(examined_transaction_ids or ())
-        if obs_ids:
-            placeholders = ",".join("?" for _ in obs_ids)
-            rows = connection.execute(
-                f"SELECT DISTINCT oo.outcome_id FROM outcome_observations AS oo"
-                f" INNER JOIN outcomes AS o ON o.outcome_id = oo.outcome_id"
-                f" WHERE o.origin = 'reconciliation' AND oo.observation_id IN ({placeholders})",
-                obs_ids,
-            ).fetchall()
-            affected_ids.update(cast("str", row[0]) for row in rows)
-        if txn_ids:
-            placeholders = ",".join("?" for _ in txn_ids)
-            rows = connection.execute(
-                f"SELECT DISTINCT ot.outcome_id FROM outcome_transactions AS ot"
-                f" INNER JOIN outcomes AS o ON o.outcome_id = ot.outcome_id"
-                f" WHERE o.origin = 'reconciliation' AND ot.transaction_id IN ({placeholders})",
-                txn_ids,
-            ).fetchall()
-            affected_ids.update(cast("str", row[0]) for row in rows)
-        if affected_ids:
-            ordered = tuple(sorted(affected_ids))
-            placeholders = ",".join("?" for _ in ordered)
+        examined_obs = set(examined_observation_ids or ())
+        examined_txns = set(examined_transaction_ids or ())
+        affected_ids = {
+            outcome.outcome_id
+            for outcome in read_outcomes_from_connection(connection, origin="reconciliation")
+            if (outcome.observation_ids or outcome.transaction_ids)
+            and outcome.within(examined_obs, examined_txns)
+        }
+        batch_size = connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+        for batch in batched(sorted(affected_ids), batch_size):
+            placeholders = ",".join("?" for _ in batch)
             connection.execute(
                 f"DELETE FROM outcomes WHERE origin = 'reconciliation'"
                 f" AND outcome_id IN ({placeholders})",
-                ordered,
+                batch,
             )
 
     for outcome in outcomes:

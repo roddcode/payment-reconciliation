@@ -54,8 +54,12 @@ The five domain identities never collapse into one another:
   run) executes inside one SQLite `BEGIN IMMEDIATE` transaction in WAL mode. Concurrent deliveries
   and concurrent reconciliation runs serialize cleanly without stale overwrites.
 - **Scoped/period replacement:** Reconciling a specific `provider` or date range replaces only
-  `origin = 'reconciliation'` outcomes belonging to examined members, leaving other scopes,
-  periods, and `origin = 'ingestion'` exceptions intact.
+  `origin = 'reconciliation'` outcomes whose members it reclassifies, leaving other scopes,
+  periods, and `origin = 'ingestion'` exceptions intact. If an existing outcome has both in-scope
+  and out-of-scope members (for example a cross-midnight match), the whole outcome is preserved,
+  its in-scope members are skipped, and unrelated in-scope members are still reclassified.
+  Variable-length outcome delete lists are deduplicated, sorted, and chunked with
+  `itertools.batched` under SQLite's `SQLITE_LIMIT_VARIABLE_NUMBER`.
 - **Zero-PII storage:** Raw notification text, sender names, device codes, clear-text references,
   Yape security codes, and bearer tokens are never stored in SQLite or emitted in logs, API
   responses, or the HTML dashboard.

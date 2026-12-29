@@ -40,6 +40,7 @@ from ..storage import (
     read_scoped_transactions_from_connection,
     replace_reconciliation_outcomes_in_connection,
 )
+from ..storage.database import read_outcomes_from_connection
 from .models import (
     REASON_CLASS_MAP,
     REASON_EXPLANATIONS,
@@ -496,8 +497,10 @@ def reconcile_database(
     When ``provider``, ``date_from``, or ``date_to`` is specified, only the
     matching slice of evidence is examined and only reconciliation outcomes
     touching those examined members are replaced; outcomes for other scopes
-    and periods remain untouched. ``origin = 'ingestion'`` outcomes are never
-    modified.
+    and periods remain untouched. An existing outcome with both in-scope and
+    out-of-scope members is kept intact and its in-scope members are excluded
+    from recomputation and deletion. ``origin = 'ingestion'`` outcomes are
+    never modified.
     """
     is_scoped = provider is not None or date_from is not None or date_to is not None
 
@@ -519,6 +522,25 @@ def reconcile_database(
             and (date_from is None or txn.booked_on >= date_from)
             and (date_to is None or txn.booked_on <= date_to)
         ]
+        if is_scoped:
+            in_scope_obs = {obs.observation_id for obs in filtered_obs}
+            in_scope_txns = {txn.transaction.transaction_id for txn in filtered_txns}
+            reserved_obs: set[ObservationId] = set()
+            reserved_txns: set[TransactionId] = set()
+            for outcome in read_outcomes_from_connection(
+                connection, origin="reconciliation"
+            ):
+                if not outcome.within(in_scope_obs, in_scope_txns):
+                    reserved_obs.update(in_scope_obs.intersection(outcome.observation_ids))
+                    reserved_txns.update(in_scope_txns.intersection(outcome.transaction_ids))
+            filtered_obs = [
+                obs for obs in filtered_obs if obs.observation_id not in reserved_obs
+            ]
+            filtered_txns = [
+                txn
+                for txn in filtered_txns
+                if txn.transaction.transaction_id not in reserved_txns
+            ]
 
         run_result = reconcile_evidence(
             filtered_obs,

@@ -4,7 +4,7 @@
 
 `payment-reconciliation` is a deterministic, evidence-first Python engine for ingesting wallet
 payment notifications, corroborating them against independent financial CSV statements, and
-reporting explicit reconciliation outcomes — with **SQLite WAL**, **zero LLMs in runtime (`$0.00`
+reporting explicit reconciliation outcomes with **SQLite WAL**, **zero LLMs in runtime (`$0.00`
 inference cost)**, and **zero guessing under ambiguity**.
 
 > [Leer en Español (README.es.md)](README.es.md) · [Public Specification](docs/SPEC.md) ·
@@ -79,6 +79,11 @@ uv run payment-reconciliation reconcile --db payments.sqlite3 --provider yape --
 # 4. Export outcomes & counters as JSON or CSV (zero PII)
 uv run payment-reconciliation export --db payments.sqlite3 --format json --output outcomes.json
 ```
+
+> **Scoped reconciliation:** `reconcile --provider` or `--date-from`/`--date-to` replaces only
+> outcomes whose members fall inside the filter. If an existing outcome has members both inside
+> and outside the filter (for example a cross-midnight match), the whole outcome is kept intact
+> and its in-scope members are not recomputed; unrelated in-scope members are still recomputed.
 
 > **Security reminder:** `PAYRECON_WEBHOOK_TOKEN` (`Authorization: Bearer <token>`) proves an
 > **authorized sender**, never settled funds. See
