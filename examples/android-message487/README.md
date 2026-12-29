@@ -66,7 +66,8 @@ adb shell cmd appops set life.andre.message487 RECEIVE_SENSITIVE_NOTIFICATIONS a
 ```
 
 Then turn notification access for the collector off and on again. In the emulator the text stayed
-hidden until the listener reconnected.
+hidden until the listener reconnected. To undo it, run the same command with `default` instead of
+`allow` and reconnect again.
 
 ## Collector configuration
 

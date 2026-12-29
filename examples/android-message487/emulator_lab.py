@@ -75,14 +75,20 @@ class Emulator:
     def shell(self, *words: str) -> str:
         return self.adb("shell", shlex.join(words))
 
-    def notify(self, tag: str, text: str) -> None:
-        self.shell("cmd", "notification", "post", "-t", "Payment lab", tag, text)
+    def notify(self, messages: dict[str, str]) -> None:
+        """Post every message in one ADB call, so a slow computer cannot space them out."""
+        post = ("cmd", "notification", "post", "-t", "Payment lab")
+        self.adb("shell", "; ".join(shlex.join((*post, *item)) for item in messages.items()))
 
     def _screen(self) -> list[ET.Element]:
         """The visible nodes, or none while Android cannot describe a moving screen."""
         dump = "/data/local/tmp/lab.xml"
-        found = self.adb("shell", f"rm -f {dump}; uiautomator dump {dump} >/dev/null; cat {dump}")
-        return list(ET.fromstring(found).iter("node")) if found.startswith("<?xml") else []
+        steps = f"rm -f {dump}; uiautomator dump {dump} >/dev/null; cat {dump}; true"
+        found = self.adb("shell", steps)
+        try:
+            return list(ET.fromstring(found).iter("node"))
+        except ET.ParseError:
+            return []
 
     def tap(self, label: str, *, scroll: bool = False) -> None:
         """Tap the element showing ``label``, scrolling down to it when asked."""
@@ -178,11 +184,13 @@ def configure(emulator: Emulator, *, port: int, token: str, skip_duplicates: boo
     media = ("--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary")
     emulator.shell("content", "call", *media)
     emulator.shell("am", "start", "-W", "-n", f"{APP}/.MainActivity")
-    emulator.tap("Connection")
-    emulator.tap("Import settings", scroll=True)
-    emulator.tap(name)
-    emulator.tap("Apply settings")
-    emulator.shell("rm", f"/sdcard/Download/{name}")
+    try:
+        emulator.tap("Connection")
+        emulator.tap("Import settings", scroll=True)
+        emulator.tap(name)
+        emulator.tap("Apply settings")
+    finally:
+        emulator.shell("rm", f"/sdcard/Download/{name}")  # it carries the lab token
     emulator.tap("Overview")
     emulator.tap("Resume forwarding", scroll=True)
 
@@ -233,8 +241,7 @@ def run(emulator: Emulator, apk: Path, port: int, directory: Path) -> bool:
 
     def post_and_count(messages: dict[str, str], *, expected: int) -> int:
         before = counters()[0]
-        for tag, text in messages.items():
-            emulator.notify(tag, text)
+        emulator.notify(messages)
         wait_for(lambda: counters()[0] - before >= expected, 60)
         time.sleep(3)  # leave room for a delivery that should not exist
         return counters()[0] - before
@@ -250,7 +257,7 @@ def run(emulator: Emulator, apk: Path, port: int, directory: Path) -> bool:
 
     accepted, replayed = counters()
     lost_answer.lose_next = True
-    emulator.notify("lost-answer", payment("40.00", LETTERS))
+    emulator.notify({"lost-answer": payment("40.00", LETTERS)})
     wait_for(lambda: counters()[1] > replayed, 180)
     after = counters()
     check(
