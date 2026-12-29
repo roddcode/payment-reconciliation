@@ -856,8 +856,8 @@ is a design contract derived from the public source of AndroidMessage487 v1.2.1
 (MIT, commit `eab80f37e9f4e968db6e67a6509ee3d5f19b856d`), including its
 `WebhookClient` payload construction, and of the `notification_key` field added
 in v1.3.0 (commit `451248c6fa81390ac6b80e491857e6844023d48e`). **No live
-compatibility is claimed**: no delivery from a running collector has reached this
-webhook yet.
+compatibility with a real wallet is claimed**: a debug build of the collector has
+delivered synthetic notifications to this webhook from an emulator only.
 
 | Collector behaviour | Our contract |
 | --- | --- |

@@ -186,8 +186,8 @@ estado de cuenta las respalde.
 
 | Área | Estado actual |
 | --- | --- |
-| Android | Sin probar con un teléfono físico ni con notificaciones reales de Yape |
-| Billeteras | Un formato sintético de Yape (`yape/v1`). Plin y los formatos desconocidos se rechazan |
+| Android | Probado desde un [emulador con Android 15](examples/android-message487/README.md#run-the-whole-path-on-an-emulator) y mensajes sintéticos, no con un teléfono físico ni con notificaciones reales de Yape. Android 15 puede ocultar textos que contienen códigos |
+| Billeteras | Un formato sintético de Yape (`yape/v1`). Plin y los formatos desconocidos se rechazan. Según un tercero, el mensaje real de Yape no trae número de operación, así que no se podría confirmar uno por uno |
 | Moneda | Solo PEN |
 | Escala | Una máquina y un archivo SQLite. Sin cuentas ni uso multiempresa |
 | Datos | Todos los fixtures, pruebas y demos son sintéticos |

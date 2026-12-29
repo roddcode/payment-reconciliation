@@ -2,9 +2,10 @@
 
 > **Status notice:** This guide documents the wire contract derived from the public source of
 > [AndroidMessage487 v1.2.1](https://github.com/andre487/AndroidMessage487) (MIT, commit
-> `eab80f37e9f4e968db6e67a6509ee3d5f19b856d`), plus the `notification_key` field added in v1.3.0. The
-> v1.2.1 app was run on an Android 15 emulator to test its duplicate filter (below). **Delivery from a
-> running collector to this webhook and physical device validation are still pending.** Do not assume live device compatibility
+> `eab80f37e9f4e968db6e67a6509ee3d5f19b856d`), plus the `notification_key` field added in v1.3.0. A
+> debug build of v1.3.0 delivers to this webhook from an Android 15 emulator (see
+> [the emulator lab](#run-the-whole-path-on-an-emulator)). **Physical device validation and real wallet
+> notifications are still pending.** Do not assume live device compatibility
 > before verifying against your own Android device and official statement export.
 
 ## Security warning
@@ -40,6 +41,32 @@ canonical payload hash:
 - Same `event_id` + different canonical payload -> `409 Conflict` (recorded as `EVENT_ID_CONFLICT`).
 - Different `event_id` + identical amount/text -> `202 Accepted` (preserved as two separate
   deliveries).
+
+## Android 15 and later can hide the payment text
+
+Android 15 [hides notification content from listener apps](https://developer.android.com/about/versions/15/behavior-changes-all#otp-redaction)
+when it detects a one-time code. The collector then forwards `Sensitive notification content hidden`,
+and the server records an `UNKNOWN_PROVIDER_FORMAT` exception instead of money. Observed with synthetic
+messages on an Android 15 emulator:
+
+| Message contains | Text the collector received |
+|---|---|
+| Only the amount | Complete |
+| A 3-digit security code | Complete |
+| A reference made of letters | Complete |
+| A 5-digit or 8-digit operation number | Hidden |
+| `OP-LAB-0040`, letters and digits | Hidden |
+| A 6-digit security code | Hidden |
+
+Detection depends on the phone, so test yours. On a phone you own, this restores the full text. It also
+lets the collector read real one-time codes from the apps you select, so select only the wallet:
+
+```bash
+adb shell cmd appops set life.andre.message487 RECEIVE_SENSITIVE_NOTIFICATIONS allow
+```
+
+Then turn notification access for the collector off and on again. In the emulator the text stayed
+hidden until the listener reconnected.
 
 ## Collector configuration
 
@@ -87,3 +114,27 @@ Expected responses:
 - First delivery: `202 Accepted` with `{"status": "accepted", "event_id": "9f0c1d2b7a4e4c53b0f1a4d8c0e9b712"}`
 - Exact retry: `200 OK` with the same JSON body (so the collector stops retrying)
 - Mutated retry with same `event_id`: `409 Conflict` with `{"status": "conflict", "delivery_id": "dlv_..."}`
+
+## Run the whole path on an emulator
+
+[`emulator_lab.py`](emulator_lab.py) posts synthetic notifications on an Android emulator and follows
+them through the real collector, webhook, SQLite database and reconciliation. It checks that:
+
+- The collector's duplicate filter loses one of two equal payments, and keeps both when it is off.
+- A delivery stored by the server whose answer was lost is retried and counted once.
+- A payment with a visible reference is matched with its statement row.
+- A hidden text is never stored as money.
+- The product rejects every one of these messages, because they do not come from Yape.
+
+You need a running emulator with a 1080x2160 screen, `adb` on the `PATH`, and a debug build of the
+collector. The released app only accepts public HTTPS addresses. The lab replaces any copy of the
+collector on that emulator, and refuses to run on a phone.
+
+```bash
+git clone --branch v1.3.0 https://github.com/andre487/AndroidMessage487
+cd AndroidMessage487 && ./gradlew :app:assembleDebug && cd ..
+uv run python examples/android-message487/emulator_lab.py \
+  --apk AndroidMessage487/app/build/outputs/apk/debug/app-debug.apk --serial emulator-5554
+```
+
+Last run: 2026-12-29, Android 15 (API 35, x86_64), AndroidMessage487 v1.3.0. All checks passed.
