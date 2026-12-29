@@ -28,6 +28,15 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
   evidence is insufficient (e.g., two identical `S/ 10.00` payments on the same day without
   distinguishing references), the engine refuses to pair them (`AGGREGATE_AMBIGUOUS`) rather than
   guessing.
+- **A reused reference can still mislead:** Uniqueness is judged on the evidence that arrived. If two
+  payments of the same amount share a reference, one notification and the other payment's statement
+  row can survive alone, or lose the reference that would reveal the repeat. Nothing visible
+  separates that from one honest payment, and the engine confirms it.
+  `tests/test_evidence_simulator.py` keeps this case explicit.
+- **Simulated fault rates are assumptions:** `benchmarks/evidence_simulator.py` compares methods under
+  chosen fault rates. It does not measure or predict the behaviour of any wallet, bank, or shop.
+- **Late captures are not matched:** A notification captured more than 15 minutes away from a
+  statement row that has a time is not confirmed, even when both carry the same reference.
 - **Bearer auth is not financial proof:** Webhook authentication proves only that an authorized
   collector sent the HTTP request; it never proves that funds settled.
 - **No invoice, sale, or order linking:** v0.1 does not link payments to invoices, sales, or

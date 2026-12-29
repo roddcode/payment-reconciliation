@@ -19,6 +19,7 @@ First public release; not published yet.
 - Single local SQLite WAL database with `BEGIN IMMEDIATE` writes, counters in the same transaction as evidence, one deferred read snapshot for dashboard/API/export reads, and schema parity between `storage/schema.py` and `docs/SPEC.md` §7.
 - Server-rendered HTML dashboard with project-owned CSS/JS and no Node build, plus JSON endpoints `/api/summary`, `/api/outcomes`, and `/health`. Dashboard access follows the bind host: loopback stays anonymous, other hosts require the bearer token on `/`, `/api/summary`, and `/api/outcomes`.
 - `demo` runs five synthetic adversarial scenarios directly against the ingestion, storage, and reconciliation code with a real SQLite database, then serves the dashboard. On loopback it generates an unprinted per-run token when `PAYRECON_WEBHOOK_TOKEN` is unset; off loopback it requires the environment token; `demo --db` refuses an existing database without modifying it.
+- `benchmarks/evidence_simulator.py`: a seeded simulator that knows the true payments, damages the visible evidence, and compares this engine with two methods that guess by amount and date.
 - Packaging: console script entry point, Apache-2.0 project license, vendored tieout 0.1.0 (Apache-2.0) with `THIRD_PARTY_NOTICES.md`, and built wheel/sdist containing the license and notice files.
 - Public documentation: `README.md`, `README.es.md`, `docs/SPEC.md`, `docs/ARCHITECTURE.md`, `docs/LIMITATIONS.md`, `SECURITY.md`, and `AGENTS.md`; `CHANGELOG.md` is included in the source distribution.
 

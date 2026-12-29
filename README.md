@@ -87,7 +87,33 @@ The full decision rules and reason codes are in the [specification](docs/SPEC.md
 | Equal payments without a reference are never paired | [`test_reconciliation.py`](tests/test_reconciliation.py) |
 | Reconciling one day keeps a match that crosses midnight | [`test_scoped_reconciliation.py`](tests/test_scoped_reconciliation.py) |
 | The dashboard never mixes two database states | [`test_dashboard_snapshot.py`](tests/test_dashboard_snapshot.py) |
+| In simulated worlds with unique references, no notification is tied to another payment | [`test_evidence_simulator.py`](tests/test_evidence_simulator.py) |
 | Outside the local machine, the dashboard requires a token | [`test_dashboard_auth.py`](tests/test_dashboard_auth.py) |
+
+## How often is the wrong payment confirmed?
+
+The repository includes a simulator that knows which payments really happened. It loses, repeats and
+delays notifications, removes statement rows and references, and then checks every confirmation
+against the truth. All methods receive the same evidence.
+
+Rough scenario, 4,000 simulated payments in a small shop with only eight prices:
+
+| Method | Right | Wrong payment confirmed | Not confirmed |
+|---|---:|---:|---:|
+| Amount and date | 1,611 | 1,725 | 1,641 |
+| Reference first, then amount and date | 2,493 | 861 | 759 |
+| `payment-reconciliation` | 1,391 | 0 | 1,861 |
+
+The cost is visible: this project leaves more payments for a person to review. "Not confirmed" counts
+only payments that had both a notification and a statement row. The fault rates are
+[assumptions chosen to stress the methods](benchmarks/evidence_simulator.py), so read the table as a
+comparison and not as a prediction for a real shop. Zero is also not a guarantee: when the bank reuses
+a reference and the evidence that would reveal it is lost, the project can be wrong, as it was twice in
+the third scenario. See [Limitations](docs/LIMITATIONS.md).
+
+```bash
+uv run python benchmarks/evidence_simulator.py
+```
 
 ## Use it with your own data
 

@@ -89,7 +89,34 @@ Las reglas completas y los códigos de motivo están en la
 | Los pagos iguales sin referencia nunca se emparejan | [`test_reconciliation.py`](tests/test_reconciliation.py) |
 | Conciliar un día conserva una coincidencia que cruza la medianoche | [`test_scoped_reconciliation.py`](tests/test_scoped_reconciliation.py) |
 | El dashboard nunca mezcla dos estados de la base | [`test_dashboard_snapshot.py`](tests/test_dashboard_snapshot.py) |
+| En mundos simulados con referencias únicas, ningún aviso queda unido a otro pago | [`test_evidence_simulator.py`](tests/test_evidence_simulator.py) |
 | Fuera de la máquina local, el dashboard exige un token | [`test_dashboard_auth.py`](tests/test_dashboard_auth.py) |
+
+## ¿Cuántas veces se confirma el pago equivocado?
+
+El repositorio incluye un simulador que sabe qué pagos ocurrieron de verdad. Pierde, repite y demora
+notificaciones, quita filas del extracto y referencias, y después compara cada confirmación con la
+verdad. Todos los métodos reciben la misma evidencia.
+
+Escenario difícil, con 4,000 pagos simulados en una tienda pequeña que solo usa ocho precios:
+
+| Forma de emparejar | Correctos | Pago equivocado confirmado | Sin confirmar |
+|---|---:|---:|---:|
+| Monto y fecha | 1,611 | 1,725 | 1,641 |
+| Primero la referencia, luego monto y fecha | 2,493 | 861 | 759 |
+| `payment-reconciliation` | 1,391 | 0 | 1,861 |
+
+El costo está a la vista: este proyecto deja más pagos para que los revise una persona. "Sin confirmar"
+cuenta solo los pagos que tenían notificación y fila en el extracto. Las tasas de fallo son
+[supuestos elegidos para exigir a los métodos](benchmarks/evidence_simulator.py), así que la tabla sirve
+para comparar y no para predecir lo que pasaría en una tienda real. El cero tampoco es una garantía:
+si el banco repite una referencia y se pierde la evidencia que lo mostraría, el proyecto puede
+equivocarse, como ocurrió dos veces en el tercer escenario. Consulta las
+[limitaciones](docs/LIMITATIONS.md).
+
+```bash
+uv run python benchmarks/evidence_simulator.py
+```
 
 ## Úsalo con tus datos
 
