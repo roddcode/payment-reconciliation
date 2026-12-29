@@ -2,48 +2,25 @@
 
 **Una notificación de pago no es un pago.**
 
-`payment-reconciliation` es un motor determinista en Python orientado a evidencia para ingerir
-notificaciones de billeteras digitales, corroborarlas contra estados de cuenta CSV independientes
-y reportar resultados explícitos de conciliación usando **SQLite WAL**, **cero LLMs en tiempo
-de ejecución (`$0.00` en inferencia)** y **sin adivinar ante ambigüedad**.
+Una billetera digital avisa "recibiste S/ 25.00". Ese mensaje puede llegar dos veces, llegar tarde,
+estar alterado o ser idéntico al pago de otro cliente. `payment-reconciliation` guarda esas
+notificaciones como afirmaciones, las compara con un estado de cuenta independiente (CSV) y reporta
+lo que la evidencia permite sostener. Cuando no alcanza, lo dice en lugar de adivinar.
 
-> [Read in English (README.md)](README.md) · [Especificación pública](docs/SPEC.md) ·
-> [Arquitectura](docs/ARCHITECTURE.md) · [Limitaciones](docs/LIMITATIONS.md)
+Es una herramienta de línea de comandos en Python 3.12, con un webhook autenticado, una base SQLite y
+un dashboard local. La conciliación es determinista y nunca llama a un LLM.
 
-## Por qué existe
+[Read in English](README.md) · [Especificación](docs/SPEC.md) ·
+[Arquitectura](docs/ARCHITECTURE.md) · [Limitaciones](docs/LIMITATIONS.md) · [Seguridad](SECURITY.md)
 
-La mayoría de lectores de notificaciones tratan un aviso de Android como un pago confirmado. En
-operación real, las notificaciones se reintentan, se duplican, se retrasan, se mutan o llegan con
-montos idénticos (`S/ 10.00` + `S/ 10.00`) sin una referencia que los distinga.
+![Dashboard local después de la demo: S/ 50.00 corroborados, S/ 40.00 sin evidencia, 99 reintentos sin efecto y S/ 20.00 ambiguos](docs/assets/dashboard.png)
 
-Este proyecto aplica cuatro garantías estrictas:
+*El dashboard después de la demo. Todos los datos son sintéticos.*
 
-1. **Fuentes de evidencia independientes:** Una observación de notificación nunca confirma fondos
-   por sí sola; corroborar requiere un CSV financiero importado de forma independiente.
-2. **Idempotencia transaccional en ambos canales:** Los reintentos del webhook se serializan con
-   `BEGIN IMMEDIATE` en SQLite (100 entregas concurrentes idénticas → 1 observación + 99 reintentos
-   sin efecto; payload mutado con el mismo `event_id` → `409 Conflict`). Reimportar el mismo CSV
-   es un no-op.
-3. **Cuatro resultados explícitos (*determinismo ≠ certeza*):**
-   - `UNAMBIGUOUS_MATCH`: coincidencia 1:1 exacta respaldada por una referencia mutua única.
-   - `AGGREGATE_AMBIGUOUS`: los totales cuadran como un conjunto (ej. dos observaciones de
-     `S/ 10.00` contra dos filas CSV de `S/ 10.00` sin referencia), pero nunca se emparejan
-     arbitrariamente.
-   - `UNMATCHED` (`UNCORROBORATED` / `UNMATCHED`): sin respaldo financiero, sin notificación,
-     fuera de ventana, proveedor desconocido o subconjuntos en competencia (`SUBSET_EXHAUSTED`).
-   - `CONTRADICTORY` (`REJECTED` / `409 Conflict`): monto o moneda contradictoria bajo una misma
-     referencia, formato de proveedor desconocido, payload inválido o conflicto de `event_id`.
-4. **Almacenamiento minimizado y aritmética exacta:** Unidades menores enteras (`Decimal` en
-   fronteras, nunca `float`), `0` llamadas LLM, y sin guardar ni loguear texto de notificaciones,
-   remitentes, códigos de dispositivo/seguridad ni tokens bearer. SQLite guarda `source_event_id`,
-   nombres de archivos CSV, `transport_scope` (prefijo del digest del dispositivo), IDs de
-   entrega/observación/transacción/estado, digests SHA-256 canónicos y de contenido, SHA-256 sin sal
-   de referencias normalizadas (enumerable si son cortas), montos, monedas, versiones, timestamps,
-   conteos de filas, resultados/explicaciones y contadores.
+## Inicio rápido
 
-## Inicio rápido (demo en 1 comando)
-
-Requiere Python 3.12+ y [`uv`](https://docs.astral.sh/uv/).
+Necesitas Python 3.12+ y [`uv`](https://docs.astral.sh/uv/). El paquete todavía no está en PyPI, así
+que se instala desde el repositorio:
 
 ```bash
 git clone https://github.com/roddcode/payment-reconciliation.git
@@ -52,73 +29,130 @@ uv sync --locked --python 3.12
 uv run payment-reconciliation demo
 ```
 
-Esto ejecuta los **5 escenarios adversariales sintéticos** contra la base SQLite WAL real y sirve
-el dashboard HTML en vivo en `http://127.0.0.1:8000/`.
+Abre `http://127.0.0.1:8000/`. La demo no necesita configuración ni credenciales. Para ver el
+resultado en la terminal sin iniciar un servidor, agrega `--no-serve`.
 
-La demo enlaza a loopback (`127.0.0.1`) por defecto y el dashboard sigue anónimo ahí. Fuera de
-loopback, `demo` se niega a arrancar con código `2` antes de crear una base salvo que
-`PAYRECON_WEBHOOK_TOKEN` esté definido; cuando está definido, `/`, `/api/summary` y `/api/outcomes`
-exigen `Authorization: Bearer <token>` mientras `/health` sigue público. En loopback, `demo` genera
-un token webhook aleatorio nuevo por corrida y nunca lo imprime ni lo registra en logs.
+La demo ejecuta cinco situaciones que rompen un lector ingenuo de "notificación = venta":
 
-| Escenario | Entrada | Resultado garantizado |
+| Situación | Qué llega | Qué reporta |
 | --- | --- | --- |
-| 1. Replay masivo concurrente | 100 entregas concurrentes de Pago A (`S/ 25.00`, `OP-DEMO-0001`) | 1 aceptada, 99 reintentos sin efecto → `UNAMBIGUOUS_MATCH` |
-| 2. Colisión legítima | Pago B independiente (`S/ 25.00`, `OP-DEMO-0002`) | Preservado como 2.º `UNAMBIGUOUS_MATCH` (`S/ 50.00` corroborados) |
-| 3. Observación sin respaldo | Evento C (`S/ 40.00`, ausente del CSV) | `UNCORROBORATED` (`NO_FINANCIAL_BACKING`) |
-| 4. Cohorte ambigua 2×2 | Dos obs de `S/ 10.00` vs. dos filas CSV de `S/ 10.00` (sin ref) | `AGGREGATE_AMBIGUOUS` (`S/ 20.00`, sin asignación individual) |
-| 5. Formato desconocido y conflicto | Emisor desconocido + reintento mutado de Pago A (`409`) | Registrados como excepciones `origin='ingestion'`, nunca contados como dinero |
+| Tormenta de reintentos | La misma notificación de S/ 25.00, 100 veces a la vez | Un pago y 99 reintentos sin efecto |
+| Dos pagos reales, mismo monto | Otros S/ 25.00 con una referencia distinta | Un segundo pago, no un duplicado |
+| Notificación sin dinero | S/ 40.00 que no aparecen en el estado de cuenta | `UNCORROBORATED` |
+| Pagos indistinguibles | Dos notificaciones y dos filas de S/ 10.00, sin referencia | `AGGREGATE_AMBIGUOUS`: S/ 20.00 cuadran, nadie se empareja |
+| Entrada inválida | Un formato desconocido y un evento conocido con contenido alterado | Dos excepciones registradas que nunca cuentan como dinero |
 
-Para ejecutar la demo sin levantar el servidor HTTP (no requiere token):
+## Qué puede responder
+
+Cada resultado pertenece a una de cuatro clases. Ser determinista no lo vuelve certero, así que
+"no puedo saberlo" es una respuesta válida.
+
+| Clase | Significado |
+| --- | --- |
+| `UNAMBIGUOUS_MATCH` | Una notificación y una fila comparten una referencia única, con el mismo monto y moneda |
+| `AGGREGATE_AMBIGUOUS` | Los totales cuadran como grupo, pero nada muestra quién pagó cada fila |
+| `UNMATCHED` | Falta uno de los lados o compiten varias explicaciones |
+| `CONTRADICTORY` | La evidencia se contradice, por ejemplo la misma referencia con otro monto |
+
+Las reglas completas y los códigos de motivo están en la
+[especificación](docs/SPEC.md#8-reconciliation-contract).
+
+## Garantías y sus pruebas
+
+| Garantía | Prueba |
+| --- | --- |
+| 100 entregas HTTP simultáneas de un evento guardan un solo pago | [`test_webhook.py`](tests/test_webhook.py) |
+| El mismo evento con otro contenido devuelve `409` y queda registrado | [`test_webhook.py`](tests/test_webhook.py) |
+| Importar dos veces el mismo CSV no agrega nada | [`test_csv_import.py`](tests/test_csv_import.py) |
+| Los pagos iguales sin referencia nunca se emparejan | [`test_reconciliation.py`](tests/test_reconciliation.py) |
+| Conciliar un día conserva una coincidencia que cruza la medianoche | [`test_scoped_reconciliation.py`](tests/test_scoped_reconciliation.py) |
+| El dashboard nunca mezcla dos estados de la base | [`test_dashboard_snapshot.py`](tests/test_dashboard_snapshot.py) |
+| Fuera de la máquina local, el dashboard exige un token | [`test_dashboard_auth.py`](tests/test_dashboard_auth.py) |
+
+## Úsalo con tus datos
 
 ```bash
-uv run payment-reconciliation demo --no-serve
-```
+# 1. Recibe notificaciones. El servidor no arranca sin un token.
+export PAYRECON_WEBHOOK_TOKEN="reemplaza-con-un-secreto-fuerte"
+uv run payment-reconciliation serve --db payments.sqlite3
 
-`demo --db <ruta>` crea una base nueva y rechaza una ruta existente con código de salida `2`;
-omití `--db` para usar una base temporal nueva.
-
-## Comandos de la CLI
-
-```bash
-# 1. Levantar webhook autenticado + dashboard en vivo (falla cerrado si falta el token)
-export PAYRECON_WEBHOOK_TOKEN="reemplaza-con-un-secreto-largo"
-uv run payment-reconciliation serve --db payments.sqlite3 --host 127.0.0.1 --port 8000
-
-# 2. Importar un estado de cuenta CSV independiente (atómico e idempotente)
+# 2. Importa el estado de cuenta
 uv run payment-reconciliation import-csv fixtures/statements/v1/may-2026.csv --db payments.sqlite3
 
-# 3. Ejecutar conciliación determinista (opcionalmente acotada por proveedor o fechas)
+# 3. Concilia, opcionalmente por proveedor o rango de fechas
 uv run payment-reconciliation reconcile --db payments.sqlite3 --provider yape --date-from 2026-05-01 --date-to 2026-05-31
 
-# 4. Exportar resultados y contadores en JSON o CSV
+# 4. Exporta los resultados como JSON o CSV
 uv run payment-reconciliation export --db payments.sqlite3 --format json --output outcomes.json
 ```
 
-> **Conciliación acotada:** `reconcile --provider` o `--date-from`/`--date-to` reemplaza solo los
-> resultados de conciliación cuyos miembros caen dentro del filtro. Si un resultado existente
-> tiene miembros dentro y fuera del filtro (por ejemplo una coincidencia que cruza la medianoche),
-> el resultado completo se conserva intacto y sus miembros dentro del filtro no se recalculan; los
-> demás miembros dentro del filtro sí se recalculan.
+En PowerShell, define el token con `$env:PAYRECON_WEBHOOK_TOKEN = "reemplaza-con-un-secreto-fuerte"`.
 
-> **Validación de entrada:** `reconcile` rechaza `--date-from` posterior a `--date-to` con código
-> de salida `2` antes de abrir SQLite; fechas iguales son válidas. `import-csv` exige un único
-> alcance de proveedor por estado de cuenta: o todas las filas están vacías (alcance desconocido)
-> o todas nombran al mismo proveedor. Mezclar celdas de proveedor vacías y con nombre rechaza el
-> archivo completo.
+- La [guía del recolector Android](examples/android-message487/README.md) explica cómo enviar
+  notificaciones al webhook.
+- Un estado de cuenta pertenece a un proveedor: nómbralo en todas las filas o déjalo vacío en todas.
+  Un archivo que mezcla ambas cosas se rechaza.
+- `reconcile` con un filtro reemplaza solo los resultados que están completamente adentro. Un
+  resultado que cruza el límite queda como estaba.
+- `demo --db <ruta>` crea un archivo nuevo y se niega a sobrescribir uno existente.
 
-> **Nota de seguridad:** `PAYRECON_WEBHOOK_TOKEN` (`Authorization: Bearer <token>`) demuestra un
-> **emisor autorizado**, nunca fondos liquidados. Consulta la guía de integración en
-> [`examples/android-message487/README.md`](examples/android-message487/README.md).
->
-> **Acceso al dashboard:** El acceso se decide una vez al arrancar según el host de bind. Las IP
-> literales de loopback (`ipaddress.is_loopback`) y `localhost` dejan el dashboard anónimo;
-> cualquier otro host exige el mismo token bearer en `/`, `/api/summary` y `/api/outcomes`
-> (`/health` sigue público). `Host`, `X-Forwarded-*` y la dirección del par nunca se consultan.
-> Bearer sobre HTTP plano no está cifrado y un navegador no puede enviar el header por sí solo,
-> así que loopback o un túnel son la forma de ver la página.
+## Cómo funciona
 
-## Verificación y benchmark reproducible
+```mermaid
+flowchart LR
+    N["Notificación de la billetera"] -->|"webhook autenticado"| O["Observación"]
+    C["Estado de cuenta"] -->|"importación CSV"| T["Transacción"]
+    O --> R["Conciliación determinista"]
+    T --> R
+    R --> D["Dashboard, JSON y CSV"]
+```
+
+Las notificaciones y las filas del estado de cuenta se guardan por separado, y ninguna notificación
+puede confirmarse a sí misma. Los montos son céntimos enteros. Las escrituras usan transacciones
+`BEGIN IMMEDIATE`, por lo que los reintentos simultáneos esperan su turno. La búsqueda de candidatos
+reutiliza una copia incluida de `tieout` 0.1.0; este proyecto decide qué puede demostrar cada
+candidato. Más en [Arquitectura](docs/ARCHITECTURE.md).
+
+## Trabajo previo
+
+Ya existen buenas herramientas de conciliación. Si solo necesitas cruzar dos conjuntos de registros,
+mira estas primero:
+
+| Proyecto | Licencia | Qué hace |
+| --- | --- | --- |
+| [`tieout`](https://pypi.org/project/tieout/) 0.1.0 | Apache-2.0 | Cruza registros de bancos, proveedores de pago, libros contables y facturas, y explica cada coincidencia |
+| [`reconcile-py`](https://pypi.org/project/reconcile-py/) 0.1.0 | MIT | Conciliación aproximada, determinista y explicable de conjuntos de registros financieros |
+| [OpenRecon](https://github.com/Naresh-Paturi-Community/openrecon) | MIT | Cruza transacciones de procesador, pasarela y libro interno, y revisa comisiones y montos |
+
+Este proyecto cubre un paso anterior: recibir notificaciones poco confiables de un teléfono, lograr
+que los reintentos no tengan efecto y mantenerlas separadas de la evidencia financiera hasta que un
+estado de cuenta las respalde.
+
+## Límites de v0.1
+
+| Área | Estado actual |
+| --- | --- |
+| Android | Sin probar con un teléfono físico ni con notificaciones reales de Yape |
+| Billeteras | Un formato sintético de Yape (`yape/v1`). Plin y los formatos desconocidos se rechazan |
+| Moneda | Solo PEN |
+| Escala | Una máquina y un archivo SQLite. Sin cuentas ni uso multiempresa |
+| Datos | Todos los fixtures, pruebas y demos son sintéticos |
+
+Más detalle en [Limitaciones](docs/LIMITATIONS.md).
+
+## Seguridad y datos guardados
+
+- El token del webhook demuestra quién envió una notificación, no que el dinero haya llegado.
+- En tu máquina el dashboard está abierto. En cualquier otra dirección exige el mismo token. Un
+  navegador no puede enviar ese token por sí solo, así que usa un túnel para ver la página a distancia.
+- No se guardan el texto de la notificación, los nombres de remitentes ni las referencias en claro.
+  Las referencias se guardan como SHA-256 sin sal, lo que **no** vuelve anónima una referencia corta:
+  se puede adivinar probando todos los valores. Los identificadores de evento y los nombres de los
+  CSV se guardan tal como llegan.
+
+Lee [SECURITY.md](SECURITY.md) antes de exponer el servidor a una red.
+
+## Compruébalo tú mismo
 
 ```bash
 uv run ruff check .
@@ -127,26 +161,11 @@ uv run pytest
 uv run python benchmarks/bench_reconciliation.py
 ```
 
-### Metodología y entorno del benchmark
+Las pruebas corren sin red y sin credenciales. El benchmark concilia 1,250 registros sintéticos (650
+notificaciones y 600 filas) y debe producir 500 coincidencias, 50 grupos ambiguos y 50 resultados sin
+respaldo. Imprime el tiempo transcurrido, que depende de tu máquina.
 
-[`benchmarks/bench_reconciliation.py`](benchmarks/bench_reconciliation.py) genera una carga
-sintética fija de **1.250 registros** (**650 observaciones** + **600 filas de estado de cuenta**:
-500 pares 1:1 con referencia repartidos en 30 días, 50 cohortes ambiguas 2×2 sin referencia y 50
-observaciones sin respaldo) y mide `reconcile_evidence(...)` con `time.perf_counter()`.
+## Licencia
 
-Ejecución local verificada (Windows 11, Python 3.12.13, entorno `uv` bloqueado):
-
-- **Registros totales:** 1.250 (650 observaciones, 600 transacciones)
-- **Resultados:** 600 (`500 UNAMBIGUOUS_MATCH`, `50 AGGREGATE_AMBIGUOUS`, `50 UNMATCHED`, `0 CONTRADICTORY`)
-- **Tiempo medido:** `98.91 ms`
-- **Inferencias LLM:** `0` (`$0.00`)
-
-## Estado y atribución
-
-- **Alcance v0.1:** Solo gramática sintética `yape/v1`; ningún formato Plin registrado; **la
-  validación física con un dispositivo Android real y notificaciones reales de Yape sigue
-  pendiente** (ver [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md)).
-- **Licencia:** Apache-2.0 ([`LICENSE`](LICENSE)).
-- **Procedencia de terceros:** Versiones exactas, licencias y cambios locales de cada componente
-  reutilizado (incluido `tieout 0.1.0` vendored bajo Apache-2.0 en
-  `src/payment_reconciliation/_tieout/`) en [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+[Apache-2.0](LICENSE). El código reutilizado, sus versiones y licencias están en
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

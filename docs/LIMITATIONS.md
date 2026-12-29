@@ -58,6 +58,6 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
 - **No demo overwrite:** `demo --db` creates a new SQLite file and refuses an existing path with
   exit code `2`; omit `--db` for an ephemeral database. Off loopback, `demo` also exits `2`
   without creating a database unless `PAYRECON_WEBHOOK_TOKEN` is set; `demo --no-serve` needs no
-  token, and loopback `demo` generates an unprinted per-run token.
+  token, and loopback `demo` generates an unprinted per-run token when that variable is unset.
 - **Single local SQLite file:** Designed for single-node local or small-business operation in WAL
   mode, not multi-tenant SaaS or distributed horizontal scaling.

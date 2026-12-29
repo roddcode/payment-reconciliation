@@ -274,7 +274,7 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Payment Reconciliation — Evidence-first engine</title>
+  <title>Payment Reconciliation</title>
   <style>
     :root {{
       --bg: #f5f2ec;
@@ -482,7 +482,7 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
       <div class="title-group">
         <h1>Payment Reconciliation</h1>
         <div class="subtitle">
-          Evidence-first payment engine &mdash; a notification is never a confirmed payment
+          A payment notification is not a payment
         </div>
       </div>
       <div class="header-meta">
