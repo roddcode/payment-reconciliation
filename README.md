@@ -216,6 +216,10 @@ one explanation fits. The benchmark reconciles 1,250 synthetic records (650
 notifications and 600 statement rows) and must produce 500 matches, 50 ambiguous groups and 50
 unmatched results. It prints the elapsed time, which depends on your machine.
 
+The [evidence simulator](https://github.com/roddcode/payment-reconciliation/pull/1) also had to be
+tested, because its first version passed with a known bug in the engine:
+[My simulator was green and proved nothing](https://www.roddcode.com/en/writing/my-simulator-was-green-and-proved-nothing).
+
 ## License
 
 [Apache-2.0](LICENSE). Reused code, versions and licenses are listed in

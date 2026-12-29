@@ -222,6 +222,10 @@ una explicación posible. El benchmark concilia 1,250 registros sintéticos (650
 notificaciones y 600 filas) y debe producir 500 coincidencias, 50 grupos ambiguos y 50 resultados sin
 respaldo. Imprime el tiempo transcurrido, que depende de tu máquina.
 
+El [simulador de evidencia](https://github.com/roddcode/payment-reconciliation/pull/1) también hubo que
+probarlo, porque su primera versión pasaba con un error conocido en el motor:
+[Mi simulador estaba en verde y no probaba nada](https://www.roddcode.com/writing/my-simulator-was-green-and-proved-nothing).
+
 ## Licencia
 
 [Apache-2.0](LICENSE). El código reutilizado, sus versiones y licencias están en
