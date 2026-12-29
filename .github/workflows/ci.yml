@@ -47,3 +47,65 @@ jobs:
 
       - name: Test (pytest + Hypothesis)
         run: uv run pytest
+
+  package:
+    name: Clean wheel install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            scripts: bin
+          - os: windows-latest
+            scripts: Scripts
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.11.23"
+          enable-cache: true
+
+      - name: Build wheel and sdist
+        run: uv build --python 3.12
+
+      - name: Verify the legal files inside the wheel
+        run: |
+          uv run --no-project --python 3.12 python - <<'PY'
+          import pathlib
+          import zipfile
+
+          (wheel,) = pathlib.Path("dist").glob("*.whl")
+          with zipfile.ZipFile(wheel) as archive:
+              names = archive.namelist()
+              for source in (
+                  "LICENSE",
+                  "src/payment_reconciliation/_tieout/LICENSE",
+                  "THIRD_PARTY_NOTICES.md",
+              ):
+                  (member,) = [n for n in names if n.endswith(f".dist-info/licenses/{source}")]
+                  if archive.read(member) != pathlib.Path(source).read_bytes():
+                      raise SystemExit(f"{member} differs from {source}")
+                  print("ok", member)
+          PY
+
+      # Dependencies come from uv.lock, so an unrelated release cannot break this job.
+      - name: Install the wheel in a clean environment
+        run: |
+          uv export --locked --no-dev --no-emit-project --no-hashes --quiet --output-file dist/constraints.txt
+          uv venv --python 3.12 smoke
+          uv pip install --python smoke --constraint dist/constraints.txt dist/*.whl
+
+      - name: Run the demo from the installed package
+        run: |
+          smoke/${{ matrix.scripts }}/payment-reconciliation demo --no-serve | tee demo.txt
+          grep -F "S/ 50.00" demo.txt
