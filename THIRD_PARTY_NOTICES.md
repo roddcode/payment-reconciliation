@@ -43,11 +43,11 @@ commit. All paths are relative to `src/payment_reconciliation/_tieout/`.
 | `src/tieout/result.py` | `result.py` | adapted: package-relative import |
 | `src/tieout/report.py` | `report.py` | adapted: package-relative imports |
 | `src/tieout/engine.py` | `engine.py` | adapted: package-relative imports; `ENGINE_VERSION` is the literal `"0.1.0"` instead of `importlib.metadata.version("tieout")` |
-| `src/tieout/spec.py` | `spec.py` | adapted: package-relative import; YAML file loading (`load_spec`, `_StrictLoader`) removed together with the PyYAML dependency — `parse_spec` validates data the caller has already loaded |
+| `src/tieout/spec.py` | `spec.py` | adapted: package-relative import; YAML file loading (`load_spec`, `_StrictLoader`) removed together with the PyYAML dependency; `parse_spec` validates data the caller has already loaded |
 | `src/tieout/__init__.py` | `__init__.py` | adapted: package docstring and `__all__` without `load_spec` |
-| `src/tieout/cli.py` | — | not vendored: this project owns its own command-line interface |
-| `src/tieout/connectors/{__init__,csv,stripe,camt}.py` | — | not vendored: Stripe payouts and CAMT.053 statements are outside the approved contract, and the generic CSV connector (column mapping, external/content ids, signed amounts, row exclusions) is not this project's statement contract; vendoring it would also add `defusedxml` and `click`. Its strict reader primitives (`check_header`, `iter_rows`) were adapted into `src/payment_reconciliation/ingestion/csv_statement.py` with a local-change notice (see below) |
-| `src/tieout/py.typed` | — | not vendored: the distribution does not yet advertise PEP 561 typing |
+| `src/tieout/cli.py` | none | not vendored: this project owns its own command-line interface |
+| `src/tieout/connectors/{__init__,csv,stripe,camt}.py` | none | not vendored: Stripe payouts and CAMT.053 statements are outside the approved contract, and the generic CSV connector (column mapping, external/content ids, signed amounts, row exclusions) is not this project's statement contract; vendoring it would also add `defusedxml` and `click`. Its strict reader primitives (`check_header`, `iter_rows`) were adapted into `src/payment_reconciliation/ingestion/csv_statement.py` with a local-change notice (see below) |
+| `src/tieout/py.typed` | none | not vendored: the distribution does not yet advertise PEP 561 typing |
 
 No matching, money, record, classification, or reporting behavior was changed by
 vendoring. The observable differences are the module namespace, the absence of
@@ -66,8 +66,8 @@ The upstream suite travels with the vendored source, with imports rewritten to
 | `tests/test_properties.py` | `test_properties.py` | imports only, minus the CSV-round-trip property, which needs the excluded CSV connector |
 | `tests/test_spec.py` | `test_spec.py` | imports only, minus the four `load_spec` YAML-file tests, excluded with YAML loading |
 | `tests/test_guarantees.py` | `test_guarantees.py` | imports only, minus the connector-dependent cases: generic CSV shape safety, Stripe timezone and date-column handling, CAMT.053 balances/reversals/stable ids, and the `validate_spec` field cross-check |
-| `tests/test_connectors.py` | — | not vendored: the connectors are not vendored |
-| `tests/test_cli.py` | — | not vendored: the upstream CLI is not vendored |
+| `tests/test_connectors.py` | none | not vendored: the connectors are not vendored |
+| `tests/test_cli.py` | none | not vendored: the upstream CLI is not vendored |
 
 ## Adapted source: tieout generic CSV reader (Apache-2.0)
 
@@ -140,6 +140,7 @@ part of the shipped runtime.
 | [httpx](https://github.com/encode/httpx) | 0.29.0 | BSD-3-Clause | ASGI test client for the real webhook app |
 | [ruff](https://github.com/astral-sh/ruff) | 0.17.6 | MIT | Linter and formatter (includes the `DTZ` timezone rules) |
 | [mypy](https://github.com/python/mypy) | 1.20.2 | MIT | Static type checker (`--strict`) |
+| [hatchling](https://github.com/pypa/hatch) | 1.33.0 | MIT | Build backend, also used to test the built archives |
 
 Hypothesis is MPL-2.0 (file-level copyleft). It is used unmodified as a test
 dependency and is not linked into the runtime code, so the MPL-2.0 obligations

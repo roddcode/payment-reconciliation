@@ -21,8 +21,13 @@ import importlib
 import importlib.metadata
 import json
 import re
+import shutil
 import sqlite3
+import subprocess
+import sys
+import tarfile
 import tempfile
+import zipfile
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -775,3 +780,128 @@ def test_wheel_data_files_stay_within_the_package() -> None:
     manifest = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "packages = [\"src/payment_reconciliation\"]" in manifest
     assert "docs/SPEC.md" not in manifest
+
+
+_COPY_IGNORE: Final = shutil.ignore_patterns(
+    ".git",
+    ".venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
+    ".hypothesis",
+    "dist",
+    "build",
+    "*.egg-info",
+    "odd",
+    ".atl",
+    "WRITING_NOTES.md",
+)
+_INTERNAL_FILES: Final = {
+    "odd/tasks/internal.md": "internal odd note\n",
+    ".atl/session.json": '{"internal": true}\n',
+    ".env": "INTERNAL_SECRET=not-real\n",
+    ".env.local": "INTERNAL_SECRET=not-real\n",
+    "internal.db": "not a sqlite database\n",
+    "internal.sqlite3": "not a sqlite database\n",
+    "src/payment_reconciliation/.env.local": "INTERNAL_SECRET=not-real\n",
+    "tests/internal.sqlite3": "not a sqlite database\n",
+    "docs/WRITING_NOTES.md": "internal writing notes\n",
+}
+
+
+def _build_artifact(project: Path, directory: Path, target: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(
+        [sys.executable, "-m", "hatchling", "build", "-t", target, "-d", str(directory)],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    suffix = ".whl" if target == "wheel" else ".tar.gz"
+    artifacts = list(directory.glob(f"*{suffix}"))
+    assert len(artifacts) == 1, artifacts
+    return artifacts[0]
+
+
+def _license_file_metadata(metadata: str) -> set[str]:
+    return {
+        line.removeprefix("License-File:").strip()
+        for line in metadata.splitlines()
+        if line.startswith("License-File:")
+    }
+
+
+def _internal_members(members: set[str]) -> set[str]:
+    internal: set[str] = set()
+    for member in members:
+        parts = member.split("/")
+        name = parts[-1]
+        if (
+            "odd" in parts
+            or ".atl" in parts
+            or name.startswith(".env")
+            or name.endswith((".db", ".sqlite3"))
+            or member == "docs/WRITING_NOTES.md"
+        ):
+            internal.add(member)
+    return internal
+
+
+def test_built_wheel_and_sdist_ship_legal_files_and_no_internal_files(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "project"
+    shutil.copytree(REPO_ROOT, project, ignore=_COPY_IGNORE)
+    for relative, contents in _INTERNAL_FILES.items():
+        target = project / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(contents, encoding="utf-8")
+        assert target.is_file()
+
+    dist = tmp_path / "dist"
+    wheel_path = _build_artifact(project, dist, "wheel")
+    sdist_path = _build_artifact(project, dist, "sdist")
+
+    legal = {
+        "LICENSE": (REPO_ROOT / "LICENSE").read_bytes(),
+        "src/payment_reconciliation/_tieout/LICENSE": (
+            REPO_ROOT / "src/payment_reconciliation/_tieout/LICENSE"
+        ).read_bytes(),
+        "THIRD_PARTY_NOTICES.md": (REPO_ROOT / "THIRD_PARTY_NOTICES.md").read_bytes(),
+    }
+    expected_license_files = set(legal)
+
+    with zipfile.ZipFile(wheel_path) as wheel:
+        wheel_names = set(wheel.namelist())
+        metadata_name = next(name for name in wheel_names if name.endswith(".dist-info/METADATA"))
+        dist_info = metadata_name.rsplit("/", 1)[0]
+        metadata = wheel.read(metadata_name).decode("utf-8")
+        for relative, expected in legal.items():
+            member = f"{dist_info}/licenses/{relative}"
+            assert member in wheel_names
+            assert wheel.read(member) == expected
+        package_license = "payment_reconciliation/_tieout/LICENSE"
+        assert package_license in wheel_names
+        assert wheel.read(package_license) == legal["src/payment_reconciliation/_tieout/LICENSE"]
+        assert _license_file_metadata(metadata) == expected_license_files
+        assert _internal_members(wheel_names) == set()
+
+    with tarfile.open(sdist_path, "r:gz") as sdist:
+        names = sdist.getnames()
+        roots = {name.split("/", 1)[0] for name in names}
+        assert len(roots) == 1
+        root = roots.pop()
+        relative_names = {name.split("/", 1)[1] for name in names if "/" in name}
+        pkg_info = sdist.extractfile(f"{root}/PKG-INFO")
+        assert pkg_info is not None
+        pkg_text = pkg_info.read().decode("utf-8")
+        for relative, expected in legal.items():
+            assert relative in relative_names
+            extracted = sdist.extractfile(f"{root}/{relative}")
+            assert extracted is not None
+            assert extracted.read() == expected
+        assert _license_file_metadata(pkg_text) == expected_license_files
+        assert _internal_members(relative_names) == set()

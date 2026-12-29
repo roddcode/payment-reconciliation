@@ -1,8 +1,8 @@
 """Live server-rendered dashboard and JSON snapshot over SQLite.
 
 Reads directly from SQLite WAL snapshots and renders a clean, responsive HTML
-interface styled selectively after Tabler's card, badge, and table primitives
-with zero Node/React build and zero external CDN dependencies.
+interface with a project-owned palette and zero Node/React build and zero
+external CDN dependencies.
 
 Privacy invariant: only identifiers, counts, integer minor-unit totals,
 reason codes, and fixed explanations are exposed. Notification text, sender
@@ -216,7 +216,7 @@ def _badge_text(outcome_class: str, display_label: str) -> str:
 
 
 def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) -> str:
-    """Render the responsive Tabler-styled HTML dashboard from a live snapshot."""
+    """Render the responsive HTML dashboard from a live snapshot."""
     totals = snapshot["totals"]
     stats = snapshot["webhook_stats"]
     engine = snapshot["engine"]
@@ -277,29 +277,29 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
   <title>Payment Reconciliation — Evidence-first engine</title>
   <style>
     :root {{
-      --tblr-bg: #f6f8fb;
-      --tblr-surface: #ffffff;
-      --tblr-border: #e6e7e9;
-      --tblr-text: #182433;
-      --tblr-muted: #626976;
-      --tblr-green: #2fb344;
-      --tblr-green-lt: #eaf7ec;
-      --tblr-amber: #f59f00;
-      --tblr-amber-lt: #fef5e5;
-      --tblr-blue: #206bc4;
-      --tblr-blue-lt: #e8f0fa;
-      --tblr-red: #d63939;
-      --tblr-red-lt: #fbeaea;
-      --tblr-purple: #ae3ec9;
-      --tblr-purple-lt: #f7ebfa;
+      --bg: #f5f2ec;
+      --surface: #fff;
+      --border: #d8d2c6;
+      --ink: #1b2a30;
+      --muted: #52606a;
+      --ok: #0f6b4f;
+      --ok-bg: #e2f2ea;
+      --warn: #8a5300;
+      --warn-bg: #fdf0da;
+      --info: #1a568c;
+      --info-bg: #e2eef8;
+      --danger: #982b2b;
+      --danger-bg: #f9e6e6;
+      --accent: #6a3d96;
+      --accent-bg: #f1e7f8;
       --radius: 8px;
     }}
     * {{ box-sizing: border-box; }}
     body {{
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-      background: var(--tblr-bg);
-      color: var(--tblr-text);
+      background: var(--bg);
+      color: var(--ink);
       line-height: 1.5;
     }}
     .container {{
@@ -322,7 +322,7 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
       letter-spacing: -0.02em;
     }}
     .subtitle {{
-      color: var(--tblr-muted);
+      color: var(--muted);
       font-size: 0.875rem;
       margin-top: 2px;
     }}
@@ -339,26 +339,26 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
       border-radius: 999px;
       font-size: 0.75rem;
       font-weight: 600;
-      border: 1px solid var(--tblr-border);
-      background: var(--tblr-surface);
+      border: 1px solid var(--border);
+      background: var(--surface);
     }}
     .pill-demo {{
-      color: var(--tblr-blue); background: var(--tblr-blue-lt); border-color: #c5dcf5;
+      color: var(--info); background: var(--info-bg); border-color: #b4cfe8;
     }}
     .pill-live {{
-      color: var(--tblr-green); background: var(--tblr-green-lt); border-color: #c1e8c7;
+      color: var(--ok); background: var(--ok-bg); border-color: #b1d6c2;
     }}
     .btn {{
       cursor: pointer;
       padding: 6px 12px;
       border-radius: 6px;
-      border: 1px solid var(--tblr-border);
-      background: var(--tblr-surface);
-      color: var(--tblr-text);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
       font-size: 0.8125rem;
       font-weight: 600;
     }}
-    .btn:hover {{ background: #f1f3f5; }}
+    .btn:hover {{ background: var(--bg); }}
     .kpi-grid {{
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -366,8 +366,8 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
       margin-bottom: 24px;
     }}
     .card {{
-      background: var(--tblr-surface);
-      border: 1px solid var(--tblr-border);
+      background: var(--surface);
+      border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 16px 20px;
     }}
@@ -376,7 +376,7 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
       font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.04em;
-      color: var(--tblr-muted);
+      color: var(--muted);
     }}
     .kpi-value {{
       font-size: 1.625rem;
@@ -386,16 +386,16 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
     }}
     .kpi-note {{
       font-size: 0.75rem;
-      color: var(--tblr-muted);
+      color: var(--muted);
       margin-top: 4px;
     }}
-    .kpi-green .kpi-value {{ color: var(--tblr-green); }}
-    .kpi-amber .kpi-value {{ color: #b77400; }}
-    .kpi-blue .kpi-value {{ color: var(--tblr-blue); }}
-    .kpi-purple .kpi-value {{ color: var(--tblr-purple); }}
+    .kpi-green .kpi-value {{ color: var(--ok); }}
+    .kpi-amber .kpi-value {{ color: var(--warn); }}
+    .kpi-blue .kpi-value {{ color: var(--info); }}
+    .kpi-purple .kpi-value {{ color: var(--accent); }}
     .section-card {{
-      background: var(--tblr-surface);
-      border: 1px solid var(--tblr-border);
+      background: var(--surface);
+      border: 1px solid var(--border);
       border-radius: var(--radius);
       margin-bottom: 20px;
       overflow: hidden;
@@ -405,7 +405,7 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
       justify-content: space-between;
       align-items: center;
       padding: 14px 20px;
-      border-bottom: 1px solid var(--tblr-border);
+      border-bottom: 1px solid var(--border);
     }}
     .section-header h2 {{
       margin: 0;
@@ -414,7 +414,7 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
     }}
     .section-header span {{
       font-size: 0.75rem;
-      color: var(--tblr-muted);
+      color: var(--muted);
     }}
     .table-wrap {{ overflow-x: auto; }}
     table {{
@@ -425,7 +425,7 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
     th, td {{
       text-align: left;
       padding: 10px 16px;
-      border-bottom: 1px solid var(--tblr-border);
+      border-bottom: 1px solid var(--border);
       vertical-align: middle;
     }}
     th {{
@@ -433,8 +433,8 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
       font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.04em;
-      color: var(--tblr-muted);
-      background: #fafbfc;
+      color: var(--muted);
+      background: var(--bg);
     }}
     tr:last-child td {{ border-bottom: none; }}
     .mono {{
@@ -442,8 +442,8 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
       font-size: 0.8125rem;
       white-space: nowrap;
     }}
-    .muted {{ color: var(--tblr-muted); white-space: nowrap; font-size: 0.8125rem; }}
-    .explanation {{ color: var(--tblr-muted); font-size: 0.8125rem; max-width: 440px; }}
+    .muted {{ color: var(--muted); white-space: nowrap; font-size: 0.8125rem; }}
+    .explanation {{ color: var(--muted); font-size: 0.8125rem; max-width: 440px; }}
     .amount {{
       text-align: right;
       font-weight: 700;
@@ -458,12 +458,12 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
       font-weight: 600;
       white-space: nowrap;
     }}
-    .badge-matched {{ color: #1b7e2c; background: var(--tblr-green-lt); }}
-    .badge-uncorroborated {{ color: #9c6300; background: var(--tblr-amber-lt); }}
-    .badge-ambiguous {{ color: #7e2299; background: var(--tblr-purple-lt); }}
-    .badge-contradictory {{ color: #a82020; background: var(--tblr-red-lt); }}
-    .badge-unmatched {{ color: var(--tblr-muted); background: #eef0f2; }}
-    .empty {{ text-align: center; color: var(--tblr-muted); padding: 24px 16px; }}
+    .badge-matched {{ color: var(--ok); background: var(--ok-bg); }}
+    .badge-uncorroborated {{ color: var(--warn); background: var(--warn-bg); }}
+    .badge-ambiguous {{ color: var(--accent); background: var(--accent-bg); }}
+    .badge-contradictory {{ color: var(--danger); background: var(--danger-bg); }}
+    .badge-unmatched {{ color: var(--muted); background: var(--bg); }}
+    .empty {{ text-align: center; color: var(--muted); padding: 24px 16px; }}
     .footer {{
       display: flex;
       flex-wrap: wrap;
@@ -471,9 +471,9 @@ def render_dashboard_html(snapshot: dict[str, Any], *, demo_mode: bool = False) 
       gap: 8px;
       padding-top: 8px;
       font-size: 0.8125rem;
-      color: var(--tblr-muted);
+      color: var(--muted);
     }}
-    .footer strong {{ color: var(--tblr-text); }}
+    .footer strong {{ color: var(--ink); }}
   </style>
 </head>
 <body>

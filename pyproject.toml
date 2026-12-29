@@ -9,9 +9,13 @@ description = "Deterministic, evidence-first payment notification ingestion and 
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-# Both the project licence and the licence of the vendored `_tieout` source ship
-# inside the built distribution.
-license-files = ["LICENSE", "src/payment_reconciliation/_tieout/LICENSE"]
+# The project licence, the licence of the vendored `_tieout` source, and the
+# third-party notices ship inside the built distribution.
+license-files = [
+  "LICENSE",
+  "src/payment_reconciliation/_tieout/LICENSE",
+  "THIRD_PARTY_NOTICES.md",
+]
 keywords = ["reconciliation", "payments", "notifications", "sqlite", "fastapi"]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -32,6 +36,7 @@ payment-reconciliation = "payment_reconciliation.cli:main"
 
 [dependency-groups]
 dev = [
+  "hatchling>=1.27",
   "httpx>=0.28,<1",
   "hypothesis>=6.112,<7",
   "mypy>=1.13,<2",
@@ -41,6 +46,26 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/payment_reconciliation"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/.gitattributes",
+  "/.github",
+  "/.gitignore",
+  "/LICENSE",
+  "/README.es.md",
+  "/README.md",
+  "/THIRD_PARTY_NOTICES.md",
+  "/benchmarks",
+  "/docs/*.md",
+  "/examples",
+  "/fixtures",
+  "/pyproject.toml",
+  "/src",
+  "/tests",
+  "/uv.lock",
+]
+exclude = ["/docs/WRITING_NOTES.md"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"

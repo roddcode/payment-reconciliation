@@ -307,6 +307,21 @@ def test_dashboard_api_sqlite_correspondence_and_privacy(
             assert forbidden not in outcomes_resp.text
 
 
+def test_dashboard_html_uses_project_owned_palette(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = Database(tmp_path / "palette.sqlite3")
+    run_flagship_demo(db)
+    monkeypatch.setenv("PAYRECON_WEBHOOK_TOKEN", "synthetic-palette-token")
+    fastapi_app = create_app(db, demo_mode=True)
+
+    with TestClient(fastapi_app) as client:
+        body = client.get("/").text
+
+    assert "tblr" not in body.lower()
+    assert "tabler" not in body.lower()
+
+
 def test_cli_demo_import_reconcile_and_export(tmp_path: Path) -> None:
     db_path = tmp_path / "cli-demo.sqlite3"
     res_demo = RUNNER.invoke(cli_app, ["demo", "--db", str(db_path), "--no-serve"])
