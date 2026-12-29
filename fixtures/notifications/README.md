@@ -7,10 +7,10 @@ live provider compatibility. The grammars are this project's own, documented in
 
 Layout:
 
-- `yape/v1/` — notification text for the one supported parser version
+- `yape/v1/`: notification text for the one supported parser version
   (`yape/v1`). Each file is notification `text` only; files end with one
   newline that is a file artifact and is not part of the notification.
-- `unknown/` — text that must be rejected explicitly. These files carry an
+- `unknown/`: text that must be rejected explicitly. These files carry an
   amount on purpose: an amount by itself is never evidence of a received
   payment, so none of them may become an observation.
 
