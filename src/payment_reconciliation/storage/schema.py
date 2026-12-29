@@ -74,20 +74,6 @@ CREATE TABLE transactions (
 
 CREATE INDEX idx_transactions_cohort ON transactions (booked_on, currency);
 
-CREATE TABLE obligations (
-    obligation_id    TEXT PRIMARY KEY,
-    amount_minor     INTEGER NOT NULL CHECK (
-                         typeof(amount_minor) = 'integer' AND amount_minor > 0),
-    currency         TEXT NOT NULL CHECK (length(currency) = 3 AND currency = upper(currency)),
-    reference_sha256 TEXT CHECK (
-                         reference_sha256 IS NULL OR (
-                             length(reference_sha256) = 64
-                             AND reference_sha256 NOT GLOB '*[^0-9a-f]*'
-                             AND instr(reference_sha256, char(0)) = 0)),
-    due_on           TEXT CHECK (due_on IS NULL OR length(due_on) = 10),
-    created_at       TEXT NOT NULL
-);
-
 CREATE TABLE outcomes (
     outcome_id    TEXT PRIMARY KEY,
     origin        TEXT NOT NULL CHECK (origin IN ('ingestion', 'reconciliation')),

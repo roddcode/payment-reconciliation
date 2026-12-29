@@ -1,11 +1,11 @@
-"""Three independent evidence models, and the payment channel they name.
+"""Two independent evidence models, and the payment channel they name.
 
-A notification observation, an independently imported financial transaction,
-and an optional commercial obligation are separate facts. None of them carries a
-confirmation flag or a link to another model: a parsed notification can never
-become a confirmed payment on its own. ``Provider`` is the payment channel
-namespace persisted with an observation; the emitter application that delivered
-the notification is a parser concern and is never stored.
+A notification observation and an independently imported financial transaction
+are separate facts. Neither carries a confirmation flag or a link to the other:
+a parsed notification can never become a confirmed payment on its own.
+``Provider`` is the payment channel namespace persisted with an observation; the
+emitter application that delivered the notification is a parser concern and is
+never stored.
 """
 
 from __future__ import annotations
@@ -18,13 +18,11 @@ from .errors import DomainError
 from .ids import (
     DeliveryId,
     ObservationId,
-    ObligationId,
     TransactionId,
     derive_observation_id,
     derive_transaction_id,
     require_delivery_id,
     require_observation_id,
-    require_obligation_id,
     require_statement_id,
     require_transaction_id,
 )
@@ -115,22 +113,3 @@ class FinancialTransaction:
         require_reference_digest(self.reference_sha256)
         if self.source_timestamp is not None:
             object.__setattr__(self, "source_timestamp", ensure_utc(self.source_timestamp))
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Obligation:
-    """An optional commercial sale or invoice: an independent dimension."""
-
-    obligation_id: ObligationId
-    money: Money
-    created_at: datetime
-    due_on: date | None = None
-    reference_sha256: ReferenceDigest | None = None
-
-    def __post_init__(self) -> None:
-        require_obligation_id(self.obligation_id)
-        _require_money(self.money)
-        require_reference_digest(self.reference_sha256)
-        object.__setattr__(self, "created_at", ensure_utc(self.created_at))
-        if self.due_on is not None:
-            require_calendar_date(self.due_on)

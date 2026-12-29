@@ -40,6 +40,7 @@ from payment_reconciliation.domain import (
 from payment_reconciliation.ingestion import WebhookIngestor, import_statement, validate_envelope
 from payment_reconciliation.reconciliation import OutcomeClass, reconcile_database
 from payment_reconciliation.storage import (
+    SCHEMA_SQL,
     Database,
     DeliveryAttempt,
     StatementImport,
@@ -316,10 +317,58 @@ def test_dashboard_html_uses_project_owned_palette(
     fastapi_app = create_app(db, demo_mode=True)
 
     with TestClient(fastapi_app) as client:
-        body = client.get("/").text
+        response = client.get("/")
 
+    assert response.status_code == 200
+    body = response.text
+    assert "--surface:" in body
     assert "tblr" not in body.lower()
     assert "tabler" not in body.lower()
+
+
+def test_legacy_obligations_table_is_ignored_and_preserved(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.sqlite3"
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.executescript(SCHEMA_SQL)
+        connection.execute(
+            "CREATE TABLE obligations ("
+            "obligation_id TEXT PRIMARY KEY, "
+            "amount_minor INTEGER NOT NULL, "
+            "currency TEXT NOT NULL, "
+            "reference_sha256 TEXT, "
+            "due_on TEXT, "
+            "created_at TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO obligations (obligation_id, amount_minor, currency,"
+            " reference_sha256, due_on, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            ("obl_legacy_1", 2500, "PEN", None, None, "2026-01-15T14:32:09Z"),
+        )
+        connection.commit()
+
+    Database(db_path).initialize()
+    fixture_csv = Path("fixtures/statements/v1/may-2026.csv")
+    imported = RUNNER.invoke(cli_app, ["import-csv", str(fixture_csv), "--db", str(db_path)])
+    assert imported.exit_code == 0, imported.output
+    reconciled = RUNNER.invoke(cli_app, ["reconcile", "--db", str(db_path)])
+    assert reconciled.exit_code == 0, reconciled.output
+    output = tmp_path / "legacy-export.json"
+    exported = RUNNER.invoke(
+        cli_app,
+        ["export", "--db", str(db_path), "--format", "json", "--output", str(output)],
+    )
+    assert exported.exit_code == 0, exported.output
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["totals"]["corroborated_minor"] == 0
+    assert len(payload["reconciliation_outcomes"]) == 3
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        rows = connection.execute(
+            "SELECT obligation_id, amount_minor, currency, reference_sha256, due_on, created_at"
+            " FROM obligations"
+        ).fetchall()
+    assert rows == [("obl_legacy_1", 2500, "PEN", None, None, "2026-01-15T14:32:09Z")]
 
 
 def test_cli_demo_import_reconcile_and_export(tmp_path: Path) -> None:

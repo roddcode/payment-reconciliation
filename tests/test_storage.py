@@ -233,18 +233,17 @@ def _columns(connection: sqlite3.Connection, table: str) -> list[tuple[str, str,
 def test_initialize_is_idempotent_and_seeds_one_counter_row(database: Database) -> None:
     database.initialize()
     with database.connection() as connection:
-        names = {row[1] for row in _schema_names(connection)}
-    assert {
+        tables = {row[1] for row in _schema_names(connection) if row[0] == "table"}
+    assert tables == {
         "deliveries",
         "observations",
         "statements",
         "transactions",
-        "obligations",
         "outcomes",
         "outcome_observations",
         "outcome_transactions",
         "webhook_stats",
-    } <= names
+    }
     assert _stats(database) == (0, 0, 0)
 
 

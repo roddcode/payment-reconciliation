@@ -18,9 +18,9 @@ flowchart LR
     SQLite --> CLI["cli.py\ndemo · serve · import-csv · reconcile · export"]
 ```
 
-## Five distinct identities
+## Four distinct identities
 
-The five domain identities never collapse into one another:
+The four domain identities never collapse into one another:
 
 | Identity | Scope | Derivation |
 | --- | --- | --- |
@@ -28,7 +28,6 @@ The five domain identities never collapse into one another:
 | `source_event_id` | Opaque event ID as observed on the device | Supplied by collector (`1..128` chars) |
 | `observation_id` | One persisted parsed notification observation | `"obs_" + sha256(delivery_id)[:32]` |
 | `transaction_id` | One financial movement from a statement CSV row | `"txn_" + sha256(statement_id + ":" + row_number)[:32]` |
-| `obligation_id` | Optional commercial sale/invoice (independent dimension) | Caller-supplied (`1..64` chars) |
 
 ## Six-phase deterministic reconciliation
 

@@ -54,7 +54,7 @@ table, and the schema block is applied to a throwaway SQLite database (see
 | Matching | vendored tieout 0.1.0 source (Apache-2.0) at `payment_reconciliation._tieout`, behind an internal adapter |
 | LLMs in runtime | none; inference count is reported as `0` and inference cost as `$0.00` |
 | Storage | one local SQLite database, WAL mode |
-| Identity | five distinct identifiers (see [§2](#2-identities)) |
+| Identity | four distinct identifiers (see [§2](#2-identities)) |
 
 Not in scope: custom Android/iOS apps, LLM or fuzzy-matching calls, ORMs,
 multi-tenant SaaS, user accounts/RBAC, ERP/SUNAT invoicing, MCP, multi-agent
@@ -63,9 +63,9 @@ orchestration, a delete/retention feature, and a mandatory Docker Compose stack
 
 ## 2. Identities
 
-Five identifiers never collapse into one another. `delivery_id`,
-`source_event_id`, `observation_id`, `transaction_id` and `obligation_id` are
-separate values, and no channel derives one from another at read time.
+Four identifiers never collapse into one another. `delivery_id`,
+`source_event_id`, `observation_id` and `transaction_id` are separate values,
+and no channel derives one from another at read time.
 
 | Identifier | Scope | Derivation | Uniqueness |
 | --- | --- | --- | --- |
@@ -73,7 +73,6 @@ separate values, and no channel derives one from another at read time.
 | `source_event_id` | the event as observed on the device | the collector's original opaque `event_id`, `1..128` chars of `[A-Za-z0-9_.:-]`, stored unchanged | `UNIQUE (transport_scope, source_event_id)` |
 | `observation_id` | one persisted parsed observation | `"obs_" + sha256(utf8(delivery_id))[:32]` | primary key of `observations`; `observations.delivery_id` is `UNIQUE` |
 | `transaction_id` | one financial movement from one statement row | `"txn_" + sha256("<statement_id>:<row_number>")[:32]` | primary key of `transactions`; `UNIQUE (statement_id, row_number)` |
-| `obligation_id` | optional commercial sale/invoice, an independent dimension | supplied by the caller, opaque, `1..64` chars | primary key of `obligations` |
 
 The delivery identity is derived **exactly once**, by this one formula, so the
 wire contract, the adapter, and the database can never disagree:
@@ -114,19 +113,16 @@ replay, and a concurrent duplicate all resolve to the same row.
 
 ## 3. Evidence model
 
-Three concerns are kept apart, and the pipeline is never linear
+Two concerns are kept apart, and the pipeline is never linear
 "notification → confirmed payment":
 
 | Layer | Question it answers | Required in v0.1 |
 | --- | --- | --- |
 | Notification observation | What did a wallet report on a device? | yes |
 | Financial corroboration | Does an independent statement/CSV show the money? | yes |
-| Commercial obligation | Does a sale/invoice explain the movement? | optional, independent |
 
 A parsed notification never becomes a confirmed financial transaction on its
-own. Corroboration requires an independently imported statement row. Commercial
-links are an independent dimension: an obligation may explain why money moved,
-but it never corroborates funds and never changes a financial outcome.
+own. Corroboration requires an independently imported statement row.
 
 ## 4. Money and time
 
@@ -477,20 +473,6 @@ CREATE TABLE transactions (
 
 CREATE INDEX idx_transactions_cohort ON transactions (booked_on, currency);
 
-CREATE TABLE obligations (
-    obligation_id    TEXT PRIMARY KEY,
-    amount_minor     INTEGER NOT NULL CHECK (
-                         typeof(amount_minor) = 'integer' AND amount_minor > 0),
-    currency         TEXT NOT NULL CHECK (length(currency) = 3 AND currency = upper(currency)),
-    reference_sha256 TEXT CHECK (
-                         reference_sha256 IS NULL OR (
-                             length(reference_sha256) = 64
-                             AND reference_sha256 NOT GLOB '*[^0-9a-f]*'
-                             AND instr(reference_sha256, char(0)) = 0)),
-    due_on           TEXT CHECK (due_on IS NULL OR length(due_on) = 10),
-    created_at       TEXT NOT NULL
-);
-
 CREATE TABLE outcomes (
     outcome_id    TEXT PRIMARY KEY,
     origin        TEXT NOT NULL CHECK (origin IN ('ingestion', 'reconciliation')),
@@ -834,7 +816,7 @@ Reading the table:
 | Name | State |
 | --- | --- |
 | `import payment_reconciliation` | available now; exposes `__version__` |
-| `payment_reconciliation.domain` | available now; money policy, UTC instants with a separate observed date, the five typed identities, and three independent evidence models |
+| `payment_reconciliation.domain` | available now; money policy, UTC instants with a separate observed date, the four typed identities, and two independent evidence models |
 | `payment_reconciliation.parsers` | available now; emitter-scoped versioned registry with the synthetic `yape/v1` grammar and explicit rejections; no Plin format is registered |
 | `payment_reconciliation.storage` | available now; the locked schema as package source, WAL connections with the locked pragmas, one `BEGIN IMMEDIATE` per write, idempotent delivery and statement writes, deterministic reads |
 | `payment_reconciliation.ingestion` | available now; strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, and the atomic CSV statement importer |
@@ -950,7 +932,7 @@ Required response for the collector to consider the delivery delivered:
 | --- | --- | --- |
 | Scaffold, SPEC, attribution, CI | `pyproject.toml`, `uv.lock`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/workflows/ci.yml`, `docs/SPEC.md` | present |
 | Vendored matching engine (money, records, rules, matching, subset search, results, reports) | `src/payment_reconciliation/_tieout/` | present |
-| Domain (money, timestamps, evidence models) | `src/payment_reconciliation/domain/` | present: exact PEN minor units, UTC instants with a separate observed date, five typed identities, independent evidence models |
+| Domain (money, timestamps, evidence models) | `src/payment_reconciliation/domain/` | present: exact PEN minor units, UTC instants with a separate observed date, four typed identities, two independent evidence models |
 | Parsers (versioned Yape/Plin, explicit unknown-format rejection) | `src/payment_reconciliation/parsers/` | present for the synthetic `yape/v1` grammar; no verified Plin emitter format in v0.1, so Plin is rejected explicitly at the registry seam |
 | Storage (schema, transactions, idempotency, counters) | `src/payment_reconciliation/storage/` | present: locked schema constant, WAL and per-connection pragmas, one `BEGIN IMMEDIATE` per write, counters in the same transaction as evidence |
 | Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | present: strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, idempotent CSV importer |
@@ -996,7 +978,7 @@ webhook-idempotency-demo pattern and repeat-delivery test baseline. No external
 ## Checklist
 
 - [ ] `uv sync --locked --python 3.12` reproduces the environment, `payment_reconciliation._tieout.reconcile` is callable, and no `tieout` module or distribution resolves.
-- [ ] The five identifiers in [§2](#2-identities) are still distinct, and `delivery_id` has exactly one derivation.
+- [ ] The four identifiers in [§2](#2-identities) are still distinct, and `delivery_id` has exactly one derivation.
 - [ ] `schema_version` is the JSON integer `1`, the string `"1"` is rejected, and optional keys may be absent or `null`.
 - [ ] Two events with different `event_id` and identical text remain two deliveries.
 - [ ] The transport scope is collector namespace plus device digest; no raw device identifier is stored.

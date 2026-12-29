@@ -1,4 +1,4 @@
-"""Domain layer: money, time, the five identities, and independent evidence.
+"""Domain layer: money, time, the four identities, and independent evidence.
 
 This package owns application policy around the vendored engine. The matching
 core stays private at ``payment_reconciliation._tieout``; its ``Record`` is an
@@ -10,22 +10,19 @@ to integer minor units.
 from __future__ import annotations
 
 from .errors import DomainError
-from .evidence import FinancialTransaction, NotificationObservation, Obligation, Provider
+from .evidence import FinancialTransaction, NotificationObservation, Provider
 from .ids import (
     DeliveryId,
     ObservationId,
-    ObligationId,
     SourceEventId,
     TransactionId,
     derive_delivery_id,
     derive_observation_id,
     derive_transaction_id,
     derive_transport_scope,
-    new_obligation_id,
     new_source_event_id,
     require_delivery_id,
     require_observation_id,
-    require_obligation_id,
     require_source_event_id,
     require_statement_id,
     require_transaction_id,
@@ -57,8 +54,6 @@ __all__ = [
     "Money",
     "NotificationObservation",
     "ObservationId",
-    "Obligation",
-    "ObligationId",
     "Provider",
     "ReferenceDigest",
     "SourceEventId",
@@ -71,7 +66,6 @@ __all__ = [
     "ensure_utc",
     "format_utc",
     "hash_reference",
-    "new_obligation_id",
     "new_source_event_id",
     "parse_money",
     "parse_utc",
@@ -79,7 +73,6 @@ __all__ = [
     "require_calendar_date",
     "require_delivery_id",
     "require_observation_id",
-    "require_obligation_id",
     "require_reference_digest",
     "require_source_event_id",
     "require_statement_id",

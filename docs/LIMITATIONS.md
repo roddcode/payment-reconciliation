@@ -29,8 +29,8 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
   guessing.
 - **Bearer auth is not financial proof:** Webhook authentication proves only that an authorized
   collector sent the HTTP request; it never proves that funds settled.
-- **Manual obligation linking:** The `obligations` table exists in the schema as an independent
-  commercial dimension, but v0.1 does not ship ERP/SUNAT invoicing or automated sales matching.
+- **No invoice, sale, or order linking:** v0.1 does not link payments to invoices, sales, or
+  orders; it does not ship ERP/SUNAT invoicing or automated sales matching.
 - **Ordered date filters and homogeneous statement scope:** `reconcile` rejects `--date-from`
   later than `--date-to` before opening SQLite (equal dates remain valid), and a CSV statement
   must use one provider scope across all rows: either all blank/unknown or the same named

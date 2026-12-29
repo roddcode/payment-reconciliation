@@ -1,4 +1,4 @@
-"""The five typed identities and the single derivation of each one.
+"""The four typed identities and the single derivation of each one.
 
 ``delivery_id`` is derived exactly once, from the canonical §2 preimage, so the
 collector's retry, our storage, and any replay agree. The raw device identifier
@@ -20,7 +20,6 @@ DeliveryId = NewType("DeliveryId", str)
 SourceEventId = NewType("SourceEventId", str)
 ObservationId = NewType("ObservationId", str)
 TransactionId = NewType("TransactionId", str)
-ObligationId = NewType("ObligationId", str)
 
 _SOURCE_EVENT_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _STATEMENT_ID = re.compile(r"stmt_[0-9a-f]{32}")
@@ -73,11 +72,6 @@ def derive_transaction_id(statement_id: str, row_number: int) -> TransactionId:
     return TransactionId("txn_" + digest)
 
 
-def new_obligation_id(raw: str) -> ObligationId:
-    """Obligation identity is opaque and supplied by the caller, 1..64 chars."""
-    return ObligationId(_bounded(raw, 64, "obligation_id_invalid"))
-
-
 def new_source_event_id(raw: str) -> SourceEventId:
     """The collector's opaque event id, unchanged, 1..128 allowed characters."""
     if not isinstance(raw, str) or _SOURCE_EVENT_ID.fullmatch(raw) is None:
@@ -123,7 +117,3 @@ def require_transaction_id(value: TransactionId) -> TransactionId:
     ):
         raise DomainError("transaction_id_invalid")
     return value
-
-
-def require_obligation_id(value: ObligationId) -> ObligationId:
-    return ObligationId(_bounded(value, 64, "obligation_id_invalid"))

@@ -356,19 +356,6 @@ def _insert_transaction(
     )
 
 
-def _insert_obligation(
-    db: sqlite3.Connection,
-    obligation_id: str = "obl_1",
-    amount_minor: int = 2500,
-    reference_sha256: str | None = None,
-) -> None:
-    db.execute(
-        "INSERT INTO obligations (obligation_id, amount_minor, currency, reference_sha256,"
-        " due_on, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (obligation_id, amount_minor, "PEN", reference_sha256, None, _RECEIVED_AT),
-    )
-
-
 def _insert_outcome(
     db: sqlite3.Connection,
     outcome_id: str = "out_1",
@@ -486,7 +473,6 @@ def test_spec_ddl_rejects_fractional_amounts(spec_database: sqlite3.Connection) 
     _insert_observation(db)
     _insert_statement(db)
     _insert_transaction(db)
-    _insert_obligation(db)
     # The delivery exists, so a rejected observation is rejected for its amount.
     _insert_delivery(
         db,
@@ -495,14 +481,8 @@ def test_spec_ddl_rejects_fractional_amounts(spec_database: sqlite3.Connection) 
         source_event_id="evt_frac",
     )
 
-    before = {table: _count(db, table) for table in ("observations", "transactions", "obligations")}
+    before = {table: _count(db, table) for table in ("observations", "transactions")}
 
-    with pytest.raises(sqlite3.IntegrityError):
-        db.execute(
-            "INSERT INTO obligations (obligation_id, amount_minor, currency, created_at)"
-            " VALUES (?, ?, ?, ?)",
-            ("obl_frac", 12.5, "PEN", _RECEIVED_AT),
-        )
     with pytest.raises(sqlite3.IntegrityError):
         db.execute(
             "INSERT INTO transactions (transaction_id, statement_id, row_number, amount_minor,"
@@ -519,9 +499,6 @@ def test_spec_ddl_rejects_fractional_amounts(spec_database: sqlite3.Connection) 
         )
 
     assert {table: _count(db, table) for table in before} == before
-
-    _insert_obligation(db, obligation_id="obl_ok")
-    assert _count(db, "obligations") == 2
 
 
 def test_spec_ddl_requires_lowercase_hex_digests(spec_database: sqlite3.Connection) -> None:
@@ -569,12 +546,6 @@ def test_spec_ddl_requires_lowercase_hex_digests(spec_database: sqlite3.Connecti
     assert _count(db, "transactions") == before
     _insert_transaction(db, reference_sha256="d" * 64)
 
-    before = _count(db, "obligations")
-    with pytest.raises(sqlite3.IntegrityError):
-        _insert_obligation(db, reference_sha256="ref-1")
-    assert _count(db, "obligations") == before
-    _insert_obligation(db, reference_sha256="e" * 64)
-
 
 def test_spec_ddl_rejects_nul_padded_digests(spec_database: sqlite3.Connection) -> None:
     """SQLite length() and GLOB stop at an embedded NUL, so a padded digest must be
@@ -603,11 +574,6 @@ def test_spec_ddl_rejects_nul_padded_digests(spec_database: sqlite3.Connection) 
         _insert_transaction(db, reference_sha256=nul_padded)
     assert _count(db, "transactions") == before
 
-    before = _count(db, "obligations")
-    with pytest.raises(sqlite3.IntegrityError):
-        _insert_obligation(db, reference_sha256=nul_padded)
-    assert _count(db, "obligations") == before
-
     before = _count(db, "observations")
     with pytest.raises(sqlite3.IntegrityError):
         _insert_observation(
@@ -624,10 +590,8 @@ def test_spec_ddl_rejects_nul_padded_digests(spec_database: sqlite3.Connection) 
         db, observation_id="obs_hex", delivery_id="dlv_obs_hex", reference_sha256="d" * 64
     )
     _insert_transaction(db, transaction_id="txn_hex", reference_sha256="e" * 64)
-    _insert_obligation(db, reference_sha256=None)
     assert _count(db, "observations") == 2
     assert _count(db, "transactions") == 1
-    assert _count(db, "obligations") == 1
 
 
 def test_spec_ddl_limits_matched_roles_to_one_pair(

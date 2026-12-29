@@ -3,8 +3,8 @@
 The domain owns what the vendored engine deliberately does not: strict policy
 around the one money implementation (canonical decimal text, PEN for v0.1, the
 signed SQLite integer range), UTC instants and the separate observed calendar
-date, the five typed identities and their single derivations, hash-only
-references, and three independent evidence models with no confirmation flag.
+date, the four typed identities and their single derivations, hash-only
+references, and two independent evidence models with no confirmation flag.
 
 Every fixture value here is synthetic.
 """
@@ -30,7 +30,6 @@ from payment_reconciliation.domain import (
     FinancialTransaction,
     Money,
     NotificationObservation,
-    Obligation,
     ObservationId,
     Provider,
     TransactionId,
@@ -42,7 +41,6 @@ from payment_reconciliation.domain import (
     ensure_utc,
     format_utc,
     hash_reference,
-    new_obligation_id,
     new_source_event_id,
     parse_money,
     parse_utc,
@@ -351,14 +349,6 @@ def test_transaction_identity_derives_from_statement_and_row() -> None:
         derive_transaction_id("stmt_not-hex", 1)
 
 
-def test_obligation_identity_is_opaque_and_bounded() -> None:
-    assert new_obligation_id("obl-synthetic-1") == "obl-synthetic-1"
-    for invalid in ("", "o" * 65):
-        with pytest.raises(DomainError) as excinfo:
-            new_obligation_id(invalid)
-        assert excinfo.value.code == "obligation_id_invalid"
-
-
 _EVENT_ALPHABET: Final = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.:-"
 
 
@@ -453,16 +443,6 @@ def _transaction(
     )
 
 
-def _obligation() -> Obligation:
-    return Obligation(
-        obligation_id=new_obligation_id("obl-synthetic-1"),
-        money=Money(2500, "PEN"),
-        created_at=RECEIVED_AT,
-        due_on=date(2026, 1, 31),
-        reference_sha256=None,
-    )
-
-
 def test_evidence_identities_are_accepted_when_they_match_their_derivation() -> None:
     observation = _observation()
     transaction = _transaction()
@@ -532,28 +512,19 @@ def test_evidence_models_store_the_schema_columns_and_no_confirmation_flag() -> 
         "reference_sha256",
         "source_timestamp",
     }
-    assert {field.name for field in fields(Obligation)} == {
-        "obligation_id",
-        "money",
-        "created_at",
-        "due_on",
-        "reference_sha256",
-    }
-    for model in (NotificationObservation, FinancialTransaction, Obligation):
+    for model in (NotificationObservation, FinancialTransaction):
         assert {field.name for field in fields(model)}.isdisjoint(forbidden)
 
 
 def test_evidence_sources_never_link_to_or_derive_each_other() -> None:
     observation = _observation()
     transaction = _transaction()
-    obligation = _obligation()
     assert observation.observation_id.startswith("obs_")
     assert _transaction().transaction_id.startswith("txn_")
     assert str(observation.delivery_id) != str(observation.observation_id)
     assert not hasattr(observation, "transaction_id")
     assert not hasattr(transaction, "observation_id")
     assert not hasattr(transaction, "delivery_id")
-    assert not hasattr(obligation, "transaction_id")
     assert transaction.reference_sha256 == observation.reference_sha256
 
 
@@ -624,12 +595,10 @@ def test_models_require_a_typed_provider_and_a_matching_identity_shape() -> None
     assert id_error.value.code == "observation_id_invalid"
 
 
-def test_financial_transaction_and_obligation_validate_their_own_bounds() -> None:
+def test_financial_transaction_validates_its_own_bounds() -> None:
     transaction = _transaction()
     assert transaction.booked_on == OBSERVED_ON
     assert transaction.source_timestamp is None
-    obligation = _obligation()
-    assert obligation.due_on == date(2026, 1, 31)
     with pytest.raises(DomainError):
         FinancialTransaction(
             transaction_id=TransactionId("txn_" + "c" * 32),
@@ -637,12 +606,6 @@ def test_financial_transaction_and_obligation_validate_their_own_bounds() -> Non
             row_number=0,
             money=Money(2500, "PEN"),
             booked_on=OBSERVED_ON,
-        )
-    with pytest.raises(DomainError):
-        Obligation(
-            obligation_id=new_obligation_id("obl-synthetic-1"),
-            money=Money(2500, "PEN"),
-            created_at=datetime(2026, 1, 15, 14, 32, 9),  # noqa: DTZ001
         )
 
 
