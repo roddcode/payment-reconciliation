@@ -181,8 +181,8 @@ harmless, and keeping them separate from financial evidence until a statement su
 
 | Area | Current state |
 | --- | --- |
-| Android | Not tested with a physical phone or real Yape notifications |
-| Wallets | One synthetic Yape format (`yape/v1`). Plin and unknown formats are rejected |
+| Android | Tested from an [Android 15 emulator](examples/android-message487/README.md#run-the-whole-path-on-an-emulator) with synthetic messages, not with a physical phone or real Yape notifications. Android 15 can hide texts that contain codes |
+| Wallets | One synthetic Yape format (`yape/v1`). Plin and unknown formats are rejected. The real Yape message reportedly has no operation number, so it could not be confirmed individually |
 | Currency | PEN only |
 | Scale | One machine and one SQLite file. No accounts or multi-tenant use |
 | Data | Every fixture, test and demo is synthetic |
