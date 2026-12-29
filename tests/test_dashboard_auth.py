@@ -26,7 +26,7 @@ RUNNER = CliRunner()
 @pytest.fixture()
 def protected_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     monkeypatch.setenv(WEBHOOK_TOKEN_ENV, TOKEN)
-    return create_app(Database(tmp_path / "auth.sqlite3"), require_dashboard_auth=True)
+    return create_app(Database(tmp_path / "auth.sqlite3"))
 
 
 @pytest.mark.parametrize("path", PROTECTED)

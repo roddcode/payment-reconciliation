@@ -178,7 +178,7 @@ def test_dashboard_routes_offload_snapshot_without_blocking_loop(
     """A slow snapshot runs off the loop, so another async endpoint completes first."""
     database = Database(tmp_path / "dashboard.sqlite3")
     monkeypatch.setenv(WEBHOOK_TOKEN_ENV, "synthetic-test-token-not-a-real-key")
-    app = create_app(database)
+    app = create_app(database, require_dashboard_auth=False)
     original_connect = Database.connect
 
     async def scenario() -> None:

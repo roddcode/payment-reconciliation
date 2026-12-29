@@ -32,13 +32,13 @@ uv run payment-reconciliation demo
 Abre `http://127.0.0.1:8000/`. La demo no necesita configuración ni credenciales. Para ver el
 resultado en la terminal sin iniciar un servidor, agrega `--no-serve`.
 
-La demo ejecuta cinco situaciones que rompen un lector ingenuo de "notificación = venta":
+La demo ejecuta cinco situaciones en las que falla un lector que asume "notificación = venta":
 
 | Situación | Qué llega | Qué reporta |
 | --- | --- | --- |
 | Tormenta de reintentos | La misma notificación de S/ 25.00, 100 veces a la vez | Un pago y 99 reintentos sin efecto |
 | Dos pagos reales, mismo monto | Otros S/ 25.00 con una referencia distinta | Un segundo pago, no un duplicado |
-| Notificación sin dinero | S/ 40.00 que no aparecen en el estado de cuenta | `UNCORROBORATED` |
+| Notificación sin dinero | S/ 40.00 que no aparecen en el estado de cuenta | `UNMATCHED`, sin respaldo financiero |
 | Pagos indistinguibles | Dos notificaciones y dos filas de S/ 10.00, sin referencia | `AGGREGATE_AMBIGUOUS`: S/ 20.00 cuadran, nadie se empareja |
 | Entrada inválida | Un formato desconocido y un evento conocido con contenido alterado | Dos excepciones registradas que nunca cuentan como dinero |
 
@@ -49,7 +49,7 @@ Cada resultado pertenece a una de cuatro clases. Ser determinista no lo vuelve c
 
 | Clase | Significado |
 | --- | --- |
-| `UNAMBIGUOUS_MATCH` | Una notificación y una fila comparten una referencia única, con el mismo monto y moneda |
+| `UNAMBIGUOUS_MATCH` | Una notificación y una fila del mismo proveedor comparten referencia única, monto y moneda dentro de la ventana de tiempo admitida |
 | `AGGREGATE_AMBIGUOUS` | Los totales cuadran como grupo, pero nada muestra quién pagó cada fila |
 | `UNMATCHED` | Falta uno de los lados o compiten varias explicaciones |
 | `CONTRADICTORY` | La evidencia se contradice, por ejemplo la misma referencia con otro monto |
@@ -143,8 +143,9 @@ Más detalle en [Limitaciones](docs/LIMITATIONS.md).
 ## Seguridad y datos guardados
 
 - El token del webhook demuestra quién envió una notificación, no que el dinero haya llegado.
-- En tu máquina el dashboard está abierto. En cualquier otra dirección exige el mismo token. Un
-  navegador no puede enviar ese token por sí solo, así que usa un túnel para ver la página a distancia.
+- El dashboard está abierto cuando el servidor escucha solo en tu propia máquina, que es lo normal. En
+  cualquier otra dirección exige el mismo token, que un navegador no puede enviar por sí solo. Para
+  verlo desde otra computadora, conserva la dirección predeterminada y conéctate por un túnel SSH.
 - No se guardan el texto de la notificación, los nombres de remitentes ni las referencias en claro.
   Las referencias se guardan como SHA-256 sin sal, lo que **no** vuelve anónima una referencia corta:
   se puede adivinar probando todos los valores. Los identificadores de evento y los nombres de los
@@ -152,7 +153,7 @@ Más detalle en [Limitaciones](docs/LIMITATIONS.md).
 
 Lee [SECURITY.md](SECURITY.md) antes de exponer el servidor a una red.
 
-## Compruébalo tú mismo
+## Cómo verificarlo
 
 ```bash
 uv run ruff check .

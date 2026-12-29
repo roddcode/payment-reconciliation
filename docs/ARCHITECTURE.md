@@ -71,23 +71,9 @@ The four domain identities never collapse into one another:
   its in-scope members are skipped, and unrelated in-scope members are still reclassified.
   Variable-length outcome delete lists are deduplicated, sorted, and chunked with
   `itertools.batched` under SQLite's `SQLITE_LIMIT_VARIABLE_NUMBER`.
-- **Stored data and minimization:** SQLite stores `source_event_id`, CSV filenames, `transport_scope`
-  (device digest prefix), delivery/observation/transaction/statement identifiers, canonical and
-  content SHA-256 digests, unsalted SHA-256 of normalized references (enumerable when short),
-  amounts, currencies, provider/parser versions, timestamps, row counts, outcome records and
-  explanations, and webhook counters. Raw notification text, sender names, device codes, clear-text
-  references, Yape security codes, and bearer tokens are never stored in SQLite or emitted in logs,
-  API responses, or the HTML dashboard.
-- **Bind-host dashboard access:** Access is decided once at startup from the bind host. Loopback
-  literals (`ipaddress.ip_address(host).is_loopback`) and `localhost` keep the dashboard anonymous;
-  every other host requires the webhook bearer token on `/`, `/api/summary`, and `/api/outcomes`,
-  while `/health` stays public. `Host`, `X-Forwarded-*`, and peer address are never consulted.
-  Bearer over plain HTTP is not encrypted and browsers cannot attach the header themselves, so
-  loopback or a tunnel is the way to view the page.
-- **Per-run demo tokens:** `demo` has no fixed fallback token. On loopback without
-  `PAYRECON_WEBHOOK_TOKEN`, it generates `secrets.token_urlsafe` per run and never prints or logs
-  it. Off loopback it exits `2` before creating a database unless the env token is set (then
-  dashboard auth is on); `demo --no-serve` needs no token.
+- **Security boundaries:** Access to the dashboard is decided once at startup from the bind host, and
+  notification text never reaches storage. [`SECURITY.md`](../SECURITY.md) owns the threat model,
+  the controls, and what is stored.
 
 For the full normative specification (schema DDL, wire contract, normative cohorts S1–S8), see
 [`docs/SPEC.md`](SPEC.md).

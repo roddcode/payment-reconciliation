@@ -60,14 +60,13 @@ def create_app(
     *,
     registry: ParserRegistry = DEFAULT_REGISTRY,
     demo_mode: bool = False,
-    require_dashboard_auth: bool = False,
+    require_dashboard_auth: bool = True,
 ) -> FastAPI:
     """Build the ASGI app, or refuse to start when the token is not configured.
 
     ``require_dashboard_auth`` protects ``/``, ``/api/summary`` and
     ``/api/outcomes`` with the same bearer token as the webhook; ``/health``
-    stays public. The default ``False`` preserves existing in-process callers.
-    Whoever serves the app off loopback must enable it; the CLI derives it from
+    stays public. Disable it only for a loopback bind: the CLI derives it from
     the configured bind host at startup.
     """
     token = os.environ.get(WEBHOOK_TOKEN_ENV, "")

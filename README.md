@@ -38,7 +38,7 @@ The demo runs five situations that break a naive "notification = sale" reader:
 | --- | --- | --- |
 | Retry storm | The same S/ 25.00 notification, 100 times at once | One payment, 99 retries without effect |
 | Two real payments, same amount | Another S/ 25.00 with a different reference | A second payment, not a duplicate |
-| Notification without money | S/ 40.00 that the statement does not contain | `UNCORROBORATED` |
+| Notification without money | S/ 40.00 that the statement does not contain | `UNMATCHED`, with no financial backing |
 | Indistinguishable payments | Two S/ 10.00 notifications, two S/ 10.00 rows, no reference | `AGGREGATE_AMBIGUOUS`: S/ 20.00 balances, nobody is paired |
 | Bad input | An unknown format, and a known event with edited content | Two recorded exceptions, never counted as money |
 
@@ -49,7 +49,7 @@ Every result belongs to one of four classes. Being deterministic does not make i
 
 | Class | Meaning |
 | --- | --- |
-| `UNAMBIGUOUS_MATCH` | One notification and one statement row share a unique reference, with the same amount and currency |
+| `UNAMBIGUOUS_MATCH` | One notification and one statement row from the same provider share a unique reference, amount and currency within the accepted time window |
 | `AGGREGATE_AMBIGUOUS` | The totals balance as a group, but nothing shows who paid which row |
 | `UNMATCHED` | One side is missing, or several explanations compete |
 | `CONTRADICTORY` | The evidence disagrees, for example the same reference with another amount |
@@ -140,8 +140,9 @@ More detail in [Limitations](docs/LIMITATIONS.md).
 ## Security and stored data
 
 - The webhook token proves who sent a notification, not that money arrived.
-- On your machine the dashboard is open. On any other address it requires the same token. A browser
-  cannot send that token by itself, so use a tunnel to view the page remotely.
+- The dashboard is open when the server listens on your own machine only, which is the default. On any
+  other address it requires the same token, which a browser cannot send by itself. To view it from
+  another computer, keep the default address and connect through an SSH tunnel.
 - Notification text, sender names and clear-text references are not stored. References are stored as
   unsalted SHA-256, which does **not** make a short reference anonymous: it can be guessed by trying
   every value. Event identifiers and CSV file names are stored as received.

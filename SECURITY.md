@@ -55,13 +55,13 @@ Two fields are stored exactly as received:
 - `statements.filename` stores the CSV filename supplied to `import-csv` unchanged (up to 255 characters; `ingestion/csv_statement.py`, `storage/database.py`).
 
 A sender must keep personal data out of `event_id` and CSV filenames. Other stored fields
-are listed in `docs/SPEC.md` §11 and `docs/ARCHITECTURE.md`; they include amounts, dates,
+are listed in `docs/SPEC.md` §11; they include amounts, dates,
 provider/parser versions, digests, identifiers, and outcome explanations.
 
 ## Known limits
 
 - The loopback dashboard is anonymous to any local process on the machine and has no `Host` header validation, so DNS rebinding is possible: a browser page can be pointed at the loopback listener. Stop the server when you are not using it, and do not run it on a machine shared with people you do not trust.
-- `create_app` defaults to `require_dashboard_auth=False` (anonymous dashboard). Whoever serves the ASGI app directly off loopback must pass `require_dashboard_auth=True`; the CLI derives this from the bind host. The default exists for in-process callers and tests.
+- `create_app` requires the token on the dashboard by default. Code that serves the ASGI app directly and passes `require_dashboard_auth=False` publishes the dashboard to anyone who can reach it.
 - `/docs`, `/redoc`, and `/openapi.json` are public FastAPI routes and expose route metadata. They are not protected by the dashboard token.
 - Plain HTTP does not encrypt the bearer token or dashboard data in transit. Terminate TLS or use a local tunnel when crossing an untrusted network.
 - There is no rate limiting, no encryption at rest, and no retention or delete tool in v0.1. The SQLite file is plaintext; deletion and retention are manual host operations.

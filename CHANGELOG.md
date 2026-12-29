@@ -27,4 +27,4 @@ First public release; not published yet.
 - Only the synthetic `yape/v1` grammar is registered. Real-device validation with AndroidMessage487 and live Yape notifications, and a verified Plin format, are pending.
 - `PEN` is the only supported currency; there is no currency conversion, fuzzy matching, LLM use, or invoice/order linking.
 - Designed for one local SQLite file and a single node, not multi-tenant or distributed operation.
-- Security limits are documented in [`SECURITY.md`](SECURITY.md): the loopback dashboard is anonymous and lacks `Host` validation (DNS rebinding is possible), `/docs`, `/redoc`, and `/openapi.json` are public, plain HTTP does not encrypt the bearer token, `create_app` defaults to an anonymous dashboard, and v0.1 has no rate limiting, encryption at rest, or retention/delete tool. Unsalted SHA-256 of references is enumerable when references are short; `event_id` (`source_event_id`) and CSV filenames are stored verbatim.
+- Security limits, including the anonymous loopback dashboard, are listed in [`SECURITY.md`](SECURITY.md).

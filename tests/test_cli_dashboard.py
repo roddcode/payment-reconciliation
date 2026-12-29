@@ -263,7 +263,7 @@ def test_dashboard_api_sqlite_correspondence_and_privacy(
 
     secret_token = "SUPER-SECRET-BEARER-TOKEN-XYZ"
     monkeypatch.setenv("PAYRECON_WEBHOOK_TOKEN", secret_token)
-    fastapi_app = create_app(db, demo_mode=True)
+    fastapi_app = create_app(db, demo_mode=True, require_dashboard_auth=False)
 
     with TestClient(fastapi_app) as client:
         health = client.get("/health")
@@ -314,7 +314,7 @@ def test_dashboard_html_uses_project_owned_palette(
     db = Database(tmp_path / "palette.sqlite3")
     run_flagship_demo(db)
     monkeypatch.setenv("PAYRECON_WEBHOOK_TOKEN", "synthetic-palette-token")
-    fastapi_app = create_app(db, demo_mode=True)
+    fastapi_app = create_app(db, demo_mode=True, require_dashboard_auth=False)
 
     with TestClient(fastapi_app) as client:
         response = client.get("/")
