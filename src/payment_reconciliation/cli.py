@@ -15,6 +15,7 @@ import csv
 import io
 import json
 import os
+import secrets
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
@@ -28,6 +29,7 @@ from rich.table import Table
 
 from . import __version__
 from .api import WEBHOOK_TOKEN_ENV, build_dashboard_snapshot, create_app
+from .api.app import is_loopback_host
 from .domain import Provider
 from .ingestion import (
     CsvStatementError,
@@ -39,7 +41,6 @@ from .reconciliation import ReconciliationConfig, reconcile_database
 from .storage import Database
 
 DEFAULT_DB: Final = Path("payment_reconciliation.sqlite3")
-_DEMO_TOKEN: Final = "payrecon-synthetic-demo-local-only"
 
 app = typer.Typer(
     name="payment-reconciliation",
@@ -207,6 +208,15 @@ def demo(
     ] = False,
 ) -> None:
     """Run the 5 flagship synthetic adversarial scenarios and serve the live dashboard."""
+    loopback = is_loopback_host(host)
+    if not no_serve and not loopback and not os.environ.get(WEBHOOK_TOKEN_ENV):
+        _console.print(
+            f"Refusing to serve demo off loopback: {WEBHOOK_TOKEN_ENV} "
+            "must be set and non-empty.",
+            markup=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=2)
     if db is None:
         tmp_dir = Path(tempfile.mkdtemp(prefix="payrecon-demo-"))
         db_path = tmp_dir / "demo.sqlite3"
@@ -230,11 +240,20 @@ def demo(
     if no_serve:
         return
 
+    generated_token = False
     if not os.environ.get(WEBHOOK_TOKEN_ENV):
-        os.environ[WEBHOOK_TOKEN_ENV] = _DEMO_TOKEN
-    fastapi_app = create_app(database, demo_mode=True)
-    _console.print(f"\nLive dashboard: [bold]http://{host}:{port}/[/bold] (Ctrl+C to stop)")
-    uvicorn.run(fastapi_app, host=host, port=port, log_level="warning")
+        # Loopback without an explicit token gets a fresh, unprinted per-run token.
+        os.environ[WEBHOOK_TOKEN_ENV] = secrets.token_urlsafe(32)
+        generated_token = True
+    try:
+        fastapi_app = create_app(
+            database, demo_mode=True, require_dashboard_auth=not loopback
+        )
+        _console.print(f"\nLive dashboard: [bold]http://{host}:{port}/[/bold] (Ctrl+C to stop)")
+        uvicorn.run(fastapi_app, host=host, port=port, log_level="warning")
+    finally:
+        if generated_token:
+            os.environ.pop(WEBHOOK_TOKEN_ENV, None)
 
 
 @app.command()
@@ -250,7 +269,9 @@ def serve(
         )
         raise typer.Exit(code=2)
     database = Database(db)
-    fastapi_app = create_app(database, demo_mode=False)
+    fastapi_app = create_app(
+        database, demo_mode=False, require_dashboard_auth=not is_loopback_host(host)
+    )
     _console.print(f"Serving dashboard & webhook on [bold]http://{host}:{port}/[/bold]")
     uvicorn.run(fastapi_app, host=host, port=port, log_level="info")
 
@@ -346,7 +367,7 @@ def export(
         typer.Option("--output", "-o", help="Optional output file path; defaults to stdout."),
     ] = None,
 ) -> None:
-    """Export reconciliation outcomes and counters as JSON or CSV (zero PII)."""
+    """Export reconciliation outcomes and counters as JSON or CSV."""
     fmt_lower = fmt.lower()
     if fmt_lower not in ("json", "csv"):
         _console.print("[red]Unsupported format:[/red] use 'json' or 'csv'.")

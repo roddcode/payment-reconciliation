@@ -57,7 +57,7 @@ table, and the schema block is applied to a throwaway SQLite database (see
 | Identity | five distinct identifiers (see [§2](#2-identities)) |
 
 Not in scope: custom Android/iOS apps, LLM or fuzzy-matching calls, ORMs,
-multi-tenant SaaS, user auth, ERP/SUNAT invoicing, MCP, multi-agent
+multi-tenant SaaS, user accounts/RBAC, ERP/SUNAT invoicing, MCP, multi-agent
 orchestration, a delete/retention feature, and a mandatory Docker Compose stack
 (a single optional `Dockerfile` is allowed).
 
@@ -195,6 +195,7 @@ path](#10-androidmessage487-transport-path) documents the collector side.
 | Comparison | constant-time (`hmac.compare_digest`); missing or mismatched credentials get `401` with an empty body |
 | Fail closed | if `PAYRECON_WEBHOOK_TOKEN` is unset or empty, the app refuses to start instead of accepting unauthenticated writes |
 | Documented meaning | bearer auth proves an **authorized sender**, never settled funds |
+| Dashboard auth | decided once at startup from the configured bind host: literal loopback IPs (`ipaddress.ip_address(host).is_loopback`) and `localhost` keep `/`, `/api/summary`, `/api/outcomes` anonymous; every other host requires the same Bearer token; `/health` stays public; `Host`, `X-Forwarded-*`, and peer address are never consulted |
 | Body limit | 64 KiB (65536 bytes) of request body; larger requests get `413` |
 | Required keys | `schema_version`, `event_id`, `device_id`, `device_code`, `message_type`, `occurred_at`, `source`, `source_name`, `text` |
 | Optional keys | `title`, `sender`, `channel_id`; each may be absent or `null` |
@@ -280,7 +281,9 @@ an unknown provider is never coerced into a guess.
 | notification `text`, `title`, `sender`, `channel_id` | parsed in memory, never persisted, never logged |
 | `device_id` | persisted only as a digest inside the delivery identity and transport scope; never in clear text |
 | wire `source`, `source_name` | not persisted; only the parser-derived `provider` and `parser_version` are stored |
-| payment reference / operation number | persisted only as `reference_sha256`, never in clear text |
+| `source_event_id` | stored unchanged in `deliveries.source_event_id` |
+| CSV statement filename | stored unchanged in `statements.filename` |
+| payment reference / operation number | normalized (trim, collapse whitespace, uppercase) and persisted only as unsalted SHA-256 in `reference_sha256`; short references can be enumerated; never in clear text |
 | request body | never persisted; only the canonical hash and field length counts are kept |
 | rejected requests | nothing persisted; `422` reports fixed identifiers only |
 | conflict exception | reason code, `delivery_id`, and a deterministic identifier; no payload echo, no body, no content |
@@ -821,7 +824,7 @@ Reading the table:
 - **S8** is the competing-member-set case, and the contrast with S3 is the point
   of the table: the same totals can be explained by two genuinely different
   groupings ({10.00, 20.00} against 30.00 with {30.00, 40.00} against 70.00, or
-  30.00 alone against 30.00 with {10.00, 20.00, 40.00} against 70.00. Two or more
+  30.00 alone against 30.00 with {10.00, 20.00, 40.00} against 70.00). Two or more
   complete member sets compete, none is proven, and no set is complete on the
   remaining evidence, so the cohort is unresolved (`SUBSET_EXHAUSTED`) rather
   than merely permuted (`AGGREGATE_AMBIGUOUS`).
@@ -845,6 +848,10 @@ CLI safety rules:
 - `demo --db <path>` claims an explicit path with exclusive creation and refuses
   an existing database with exit code `2` without modifying its schema or rows.
   Omitting `--db` keeps the fresh temporary database path.
+- `demo` has no fixed fallback token: on loopback without `PAYRECON_WEBHOOK_TOKEN`
+  it generates a fresh random token per run and never prints or logs it; off
+  loopback it exits `2` before creating a database unless the env token is set
+  (then dashboard auth is on); `demo --no-serve` needs no token.
 - `reconcile` validates `--date-from` and `--date-to` immediately after parsing
   and rejects `--date-from` later than `--date-to` with exit code `2` before
   opening SQLite; equal dates remain valid.
@@ -918,8 +925,19 @@ Required response for the collector to consider the delivery delivered:
   `delivery_id`.
 - Rejected requests persist nothing: no body, no observation, no exception, no
   counter change.
-- PII minimization is enforced at the schema level: no message text, no sender
-  names, no device codes, no clear-text references, no raw device identifiers.
+- Storage is minimized but not anonymous: the schema retains `source_event_id`,
+  CSV filenames, `transport_scope` (device digest prefix), delivery/observation/
+  transaction/statement identifiers, canonical and content SHA-256 digests,
+  unsalted SHA-256 of normalized references (enumerable when short), amounts,
+  currencies, provider/parser versions, timestamps, row counts, outcome records
+  and explanations, and webhook counters. Message text, sender names, device codes,
+  clear-text references, raw device identifiers, and bearer tokens never enter it.
+- Dashboard access is decided once at startup from the configured bind host:
+  loopback stays anonymous; any other host requires the webhook bearer token on
+  `/`, `/api/summary`, and `/api/outcomes`, with `/health` public. `Host`,
+  `X-Forwarded-*`, and peer address are never consulted. Bearer over plain HTTP is
+  not encrypted and a browser cannot send the header by itself, so loopback or a
+  tunnel is the way to view the page.
 - Logs are allowlisted: identifiers, statuses, counters, reason codes. Bodies,
   headers, tokens, security codes, and notification text never enter a log line.
 - Yape security codes are never stored, echoed, or logged.

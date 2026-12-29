@@ -10,7 +10,10 @@
 
 `Authorization: Bearer <token>` proves an **authorized sender**, **never settled funds**. A
 delivered notification is only an observation until it is corroborated against an independent
-financial statement CSV.
+financial statement CSV. The same token protects `/`, `/api/summary`, and `/api/outcomes` when
+the server binds off loopback; loopback keeps the dashboard anonymous. Bearer over plain HTTP is
+not encrypted and a browser cannot send the header by itself, so view the dashboard over loopback
+or a tunnel.
 
 ## Critical collector setting: disable content-based deduplication
 

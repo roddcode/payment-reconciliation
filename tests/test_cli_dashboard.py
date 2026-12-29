@@ -243,7 +243,7 @@ def test_scope_and_period_isolation_preserves_other_outcomes(tmp_path: Path) -> 
 def test_dashboard_api_sqlite_correspondence_and_privacy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """UI HTML, JSON API, and SQLite agree exactly; zero PII or secrets leak."""
+    """UI HTML, JSON API, and SQLite agree exactly; no secrets leak."""
     db = Database(tmp_path / "dashboard.sqlite3")
     snapshot = run_flagship_demo(db)
 

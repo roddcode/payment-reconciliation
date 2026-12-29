@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -44,13 +45,31 @@ WEBHOOK_TOKEN_ENV: Final = "PAYRECON_WEBHOOK_TOKEN"
 _logger = logging.getLogger(__name__)
 
 
+def is_loopback_host(host: str) -> bool:
+    """Return whether a configured bind host is a literal loopback IP or localhost."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def create_app(
     database: Database,
     *,
     registry: ParserRegistry = DEFAULT_REGISTRY,
     demo_mode: bool = False,
+    require_dashboard_auth: bool = False,
 ) -> FastAPI:
-    """Build the ASGI app, or refuse to start when the token is not configured."""
+    """Build the ASGI app, or refuse to start when the token is not configured.
+
+    ``require_dashboard_auth`` protects ``/``, ``/api/summary`` and
+    ``/api/outcomes`` with the same bearer token as the webhook; ``/health``
+    stays public. The default ``False`` preserves existing in-process callers.
+    Whoever serves the app off loopback must enable it; the CLI derives it from
+    the configured bind host at startup.
+    """
     token = os.environ.get(WEBHOOK_TOKEN_ENV, "")
     if not token:
         raise RuntimeError(f"{WEBHOOK_TOKEN_ENV} must be set and non-empty")
@@ -58,12 +77,23 @@ def create_app(
     ingestor = WebhookIngestor(database, registry=registry)
     app = FastAPI(title="payment-reconciliation", version=__version__)
 
+    def dashboard_rejection(request: Request) -> Response | None:
+        if not require_dashboard_auth or _authorized(
+            request.headers.get("authorization"), token
+        ):
+            return None
+        _logger.warning("dashboard rejected status=401")
+        return Response(status_code=401)
+
     @app.get("/health")
     async def health() -> JSONResponse:
         return JSONResponse({"status": "ok", "version": __version__})
 
     @app.get("/api/summary")
-    async def api_summary() -> JSONResponse:
+    async def api_summary(request: Request) -> Response:
+        rejected = dashboard_rejection(request)
+        if rejected is not None:
+            return rejected
         snapshot = await asyncio.to_thread(build_dashboard_snapshot, database)
         return JSONResponse(
             {
@@ -77,7 +107,10 @@ def create_app(
         )
 
     @app.get("/api/outcomes")
-    async def api_outcomes() -> JSONResponse:
+    async def api_outcomes(request: Request) -> Response:
+        rejected = dashboard_rejection(request)
+        if rejected is not None:
+            return rejected
         snapshot = await asyncio.to_thread(build_dashboard_snapshot, database)
         return JSONResponse(
             {
@@ -87,7 +120,10 @@ def create_app(
         )
 
     @app.get("/", response_class=HTMLResponse)
-    async def dashboard() -> HTMLResponse:
+    async def dashboard(request: Request) -> Response:
+        rejected = dashboard_rejection(request)
+        if rejected is not None:
+            return rejected
         snapshot = await asyncio.to_thread(build_dashboard_snapshot, database)
         return HTMLResponse(render_dashboard_html(snapshot, demo_mode=demo_mode))
 
@@ -189,4 +225,4 @@ def _rejected(status_code: int, reason: str) -> JSONResponse:
     )
 
 
-__all__ = ["WEBHOOK_PATH", "WEBHOOK_TOKEN_ENV", "create_app"]
+__all__ = ["WEBHOOK_PATH", "WEBHOOK_TOKEN_ENV", "create_app", "is_loopback_host"]

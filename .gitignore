@@ -33,6 +33,13 @@ report.xml
 build/
 dist/
 
+# Local secrets and credentials
+.env
+.env.*
+*.pem
+*.key
+.atl/
+
 # Local scratch and OS/editor noise
 .scratch/
 .DS_Store

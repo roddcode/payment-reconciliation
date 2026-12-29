@@ -33,9 +33,13 @@ Este proyecto aplica cuatro garantías estrictas:
      fuera de ventana, proveedor desconocido o subconjuntos en competencia (`SUBSET_EXHAUSTED`).
    - `CONTRADICTORY` (`REJECTED` / `409 Conflict`): monto o moneda contradictoria bajo una misma
      referencia, formato de proveedor desconocido, payload inválido o conflicto de `event_id`.
-4. **Cero PII almacenada y aritmética exacta:** Unidades menores enteras (`Decimal` en fronteras,
-   nunca `float`), sin guardar ni loguear texto de notificaciones ni códigos de seguridad, y `0`
-   llamadas LLM.
+4. **Almacenamiento minimizado y aritmética exacta:** Unidades menores enteras (`Decimal` en
+   fronteras, nunca `float`), `0` llamadas LLM, y sin guardar ni loguear texto de notificaciones,
+   remitentes, códigos de dispositivo/seguridad ni tokens bearer. SQLite guarda `source_event_id`,
+   nombres de archivos CSV, `transport_scope` (prefijo del digest del dispositivo), IDs de
+   entrega/observación/transacción/estado, digests SHA-256 canónicos y de contenido, SHA-256 sin sal
+   de referencias normalizadas (enumerable si son cortas), montos, monedas, versiones, timestamps,
+   conteos de filas, resultados/explicaciones y contadores.
 
 ## Inicio rápido (demo en 1 comando)
 
@@ -49,7 +53,13 @@ uv run payment-reconciliation demo
 ```
 
 Esto ejecuta los **5 escenarios adversariales sintéticos** contra la base SQLite WAL real y sirve
-el dashboard HTML en vivo en `http://127.0.0.1:8000/`:
+el dashboard HTML en vivo en `http://127.0.0.1:8000/`.
+
+La demo enlaza a loopback (`127.0.0.1`) por defecto y el dashboard sigue anónimo ahí. Fuera de
+loopback, `demo` se niega a arrancar con código `2` antes de crear una base salvo que
+`PAYRECON_WEBHOOK_TOKEN` esté definido; cuando está definido, `/`, `/api/summary` y `/api/outcomes`
+exigen `Authorization: Bearer <token>` mientras `/health` sigue público. En loopback, `demo` genera
+un token webhook aleatorio nuevo por corrida y nunca lo imprime ni lo registra en logs.
 
 | Escenario | Entrada | Resultado garantizado |
 | --- | --- | --- |
@@ -59,7 +69,7 @@ el dashboard HTML en vivo en `http://127.0.0.1:8000/`:
 | 4. Cohorte ambigua 2×2 | Dos obs de `S/ 10.00` vs. dos filas CSV de `S/ 10.00` (sin ref) | `AGGREGATE_AMBIGUOUS` (`S/ 20.00`, sin asignación individual) |
 | 5. Formato desconocido y conflicto | Emisor desconocido + reintento mutado de Pago A (`409`) | Registrados como excepciones `origin='ingestion'`, nunca contados como dinero |
 
-Para ejecutar la demo sin levantar el servidor HTTP:
+Para ejecutar la demo sin levantar el servidor HTTP (no requiere token):
 
 ```bash
 uv run payment-reconciliation demo --no-serve
@@ -81,7 +91,7 @@ uv run payment-reconciliation import-csv fixtures/statements/v1/may-2026.csv --d
 # 3. Ejecutar conciliación determinista (opcionalmente acotada por proveedor o fechas)
 uv run payment-reconciliation reconcile --db payments.sqlite3 --provider yape --date-from 2026-05-01 --date-to 2026-05-31
 
-# 4. Exportar resultados y contadores en JSON o CSV (cero PII)
+# 4. Exportar resultados y contadores en JSON o CSV
 uv run payment-reconciliation export --db payments.sqlite3 --format json --output outcomes.json
 ```
 
@@ -100,6 +110,13 @@ uv run payment-reconciliation export --db payments.sqlite3 --format json --outpu
 > **Nota de seguridad:** `PAYRECON_WEBHOOK_TOKEN` (`Authorization: Bearer <token>`) demuestra un
 > **emisor autorizado**, nunca fondos liquidados. Consulta la guía de integración en
 > [`examples/android-message487/README.md`](examples/android-message487/README.md).
+>
+> **Acceso al dashboard:** El acceso se decide una vez al arrancar según el host de bind. Las IP
+> literales de loopback (`ipaddress.is_loopback`) y `localhost` dejan el dashboard anónimo;
+> cualquier otro host exige el mismo token bearer en `/`, `/api/summary` y `/api/outcomes`
+> (`/health` sigue público). `Host`, `X-Forwarded-*` y la dirección del par nunca se consultan.
+> Bearer sobre HTTP plano no está cifrado y un navegador no puede enviar el header por sí solo,
+> así que loopback o un túnel son la forma de ver la página.
 
 ## Verificación y benchmark reproducible
 

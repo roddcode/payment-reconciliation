@@ -40,11 +40,24 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
   example a cross-midnight match). Its in-scope members are not recomputed; unrelated in-scope
   members are still recomputed.
 
+## Stored data and authentication boundaries
+
+- **Hashed references and stored metadata:** Payment references are stored as unsalted SHA-256
+  after normalization and can be enumerated when references are short. `source_event_id`, CSV
+  filenames, `transport_scope` (device digest prefix), amounts, currencies, timestamps, provider/
+  parser versions, row counts, outcome records/explanations, and webhook counters are stored too.
+- **Dashboard bearer auth:** Off loopback, `/`, `/api/summary`, and `/api/outcomes` require the
+  shared webhook bearer token; loopback stays anonymous and `/health` is public. Access is decided
+  once at startup from the bind host, never from `Host`, `X-Forwarded-*`, or peer address. Bearer
+  over plain HTTP is not encrypted and a browser cannot send the header by itself, so loopback or
+  a tunnel is the way to view the page. v0.1 has no user accounts, multi-user RBAC, or automated
+  data purging.
+
 ## Operational scope
 
 - **No demo overwrite:** `demo --db` creates a new SQLite file and refuses an existing path with
-  exit code `2`; omit `--db` for an ephemeral database.
+  exit code `2`; omit `--db` for an ephemeral database. Off loopback, `demo` also exits `2`
+  without creating a database unless `PAYRECON_WEBHOOK_TOKEN` is set; `demo --no-serve` needs no
+  token, and loopback `demo` generates an unprinted per-run token.
 - **Single local SQLite file:** Designed for single-node local or small-business operation in WAL
   mode, not multi-tenant SaaS or distributed horizontal scaling.
-- **No user authentication or retention/delete CLI:** The dashboard is intended for local or
-  network-restricted inspection; v0.1 does not include multi-user RBAC or automated data purging.
