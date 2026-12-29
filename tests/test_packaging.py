@@ -868,4 +868,9 @@ def test_built_wheel_and_sdist_ship_legal_files_and_no_internal_files(
             assert extracted is not None
             assert extracted.read() == expected
         assert _license_file_metadata(pkg_text) == expected_license_files
+        for relative in ("AGENTS.md", "SECURITY.md", "CHANGELOG.md"):
+            assert relative in relative_names, f"{relative} must ship in the sdist"
+            public_doc = sdist.extractfile(f"{root}/{relative}")
+            assert public_doc is not None
+            assert public_doc.read() == (REPO_ROOT / relative).read_bytes()
         assert _internal_members(relative_names) == set()
