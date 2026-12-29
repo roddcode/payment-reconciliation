@@ -2,7 +2,7 @@
 
 These exercise the transport-independent part of the webhook: the strict
 two-tier envelope, the canonical payload hash (sorted keys, compact separators,
-all twelve keys with optional keys normalized to ``null``), the derivation of the
+all documented keys with optional keys normalized to ``null``), the derivation of the
 delivery identity, and the mapping of a parsed notification or an explicit
 ingestion exception into one atomic storage write. The HTTP contract itself is
 tested in ``tests/test_webhook.py``.
@@ -235,6 +235,17 @@ def test_canonical_hash_is_the_documented_sha256() -> None:
     )
     expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     assert canonical_payload_sha256(model) == expected
+
+
+def test_notification_key_joins_the_canonical_hash_only_when_it_is_sent() -> None:
+    """Upgrading the server must not turn a stored delivery's retry into a conflict."""
+    without_key = canonical_payload_sha256(validate_envelope(_payload()))
+    null_key = canonical_payload_sha256(validate_envelope(_payload(notification_key=None)))
+    with_key = canonical_payload_sha256(validate_envelope(_payload(notification_key="0|a|1|b|2")))
+    other_key = canonical_payload_sha256(validate_envelope(_payload(notification_key="0|a|1|c|2")))
+
+    assert null_key == without_key
+    assert len({without_key, with_key, other_key}) == 3
 
 
 def test_device_code_is_part_of_the_canonical_identity() -> None:

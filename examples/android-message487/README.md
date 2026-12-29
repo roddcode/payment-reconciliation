@@ -2,8 +2,9 @@
 
 > **Status notice:** This guide documents the wire contract derived from the public source of
 > [AndroidMessage487 v1.2.1](https://github.com/andre487/AndroidMessage487) (MIT, commit
-> `eab80f37e9f4e968db6e67a6509ee3d5f19b856d`). **No APK was executed during v0.1 development and
-> physical Android device validation is still pending.** Do not assume live device compatibility
+> `eab80f37e9f4e968db6e67a6509ee3d5f19b856d`), plus the `notification_key` field added in v1.3.0. The
+> v1.2.1 app was run on an Android 15 emulator to test its duplicate filter (below). **Delivery from a
+> running collector to this webhook and physical device validation are still pending.** Do not assume live device compatibility
 > before verifying against your own Android device and official statement export.
 
 ## Security warning
@@ -20,6 +21,17 @@ or a tunnel.
 In AndroidMessage487, **disable content-based deduplication**. Two legitimate customers can pay
 the exact same amount (for example, two `S/ 25.00` payments) seconds apart. Content-based
 deduplication in the collector would silently drop the second legitimate payment.
+
+The filter is on by default with a one-second window. Observed with v1.2.1 on an Android 15 emulator,
+posting synthetic notifications with different tags:
+
+| Filter | Notifications posted | Queued by the collector |
+|---|---|---|
+| On | 2 with the same text | 1 |
+| Off | 2 with the same text | 2 |
+| On | 2 with different amounts | 2 |
+
+The server cannot detect or recover a notification the phone never sent.
 
 `payment-reconciliation` handles retries strictly by `(transport_scope, source_event_id)` plus
 canonical payload hash:
@@ -55,7 +67,12 @@ See [`sample-payload.json`](sample-payload.json). Required fields:
 - `schema_version`: JSON integer `1` (string `"1"` is rejected with `422`)
 - `event_id`: opaque device-scoped ID (`1..128` chars of `[A-Za-z0-9_.:-]`)
 - `device_id`, `device_code`, `message_type`, `occurred_at` (UTC ISO-8601), `source`, `source_name`, `text`
-- Optional nullable fields: `title`, `sender`, `channel_id` (absent and `null` hash identically)
+- Optional nullable fields: `title`, `sender`, `channel_id`, `notification_key` (absent and `null` hash
+  identically). `notification_key` arrives from v1.3.0 onwards and never identifies a payment, because
+  Android can reuse it
+
+Notifications with pictures are not supported. The collector adds an `images` field to them and the
+server answers `422`, so check the collector's **Journal** for failed deliveries.
 
 ## Testing locally with `curl`
 

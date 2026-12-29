@@ -193,6 +193,28 @@ def test_absent_and_null_optional_keys_share_one_delivery_identity(
     assert _count(database, "observations") == 1
 
 
+def test_collector_1_3_notification_key_is_accepted_and_never_groups_payments(
+    app: FastAPI, database: Database, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Android may reuse one key for two payments, so only ``event_id`` is identity."""
+    key = "0|com.bcp.innovacxion.yapeapp|42|SYNTHETIC-KEY|10123"
+    first = _body(_payload(notification_key=key))
+    second = _body(_payload(notification_key=key, event_id="second-synthetic-event"))
+
+    with caplog.at_level(logging.DEBUG):
+        statuses = [
+            _post(app, content=body, headers=_auth()).status_code
+            for body in (first, first, second)
+        ]
+
+    assert statuses == [202, 200, 202]
+    assert _stats(database) == (2, 1, 0)
+    assert _count(database, "observations") == 2
+    assert "SYNTHETIC-KEY" not in caplog.text
+    with database.connection() as connection:
+        assert "SYNTHETIC-KEY" not in "\n".join(connection.iterdump())
+
+
 def test_same_event_with_different_content_is_an_explicit_conflict(
     app: FastAPI, database: Database
 ) -> None:

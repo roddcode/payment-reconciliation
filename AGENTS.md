@@ -36,6 +36,7 @@ after printing the results.
 - `src/payment_reconciliation/ingestion/`: strict webhook envelope, canonical payload hash, and atomic CSV statement import.
 - `src/payment_reconciliation/reconciliation/`: six-phase classifier, atomic outcome replacement, and the only adapter over `_tieout`.
 - `src/payment_reconciliation/_tieout/`: vendored tieout 0.1.0 source (Apache-2.0), private to the package.
+- `benchmarks/evidence_simulator.py`: payments with a known truth, damaged evidence, and the comparison published in both READMEs. Rerun it and update both tables when the engine or the simulator changes.
 
 ## Invariants
 
