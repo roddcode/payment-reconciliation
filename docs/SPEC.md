@@ -703,7 +703,10 @@ The locked rules:
    exactly one observation and one transaction in the same currency with equal
    amounts and a unique mutual non-empty reference. A reference-free 1×1 cohort
    never settles, even though the engine would pair the singleton; dates and
-   amounts alone are not identity.
+   amounts alone are not identity. Uniqueness is judged inside the time-connected
+   cohort, counting evidence already held by a `SCOPE_UNKNOWN` outcome: a
+   reference reused in another period does not block a match, a repeated one in
+   the same cohort does.
 7. **Groups stay unassigned, and the two kinds of doubt stay distinct.** A
    cohort whose members form a **single complete, balanced member set** (1:1,
    1:N, and N:1 sums, every member used exactly once, totals equal per currency)

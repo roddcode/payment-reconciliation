@@ -31,6 +31,7 @@ from ..domain import (
     FinancialTransaction,
     NotificationObservation,
     ObservationId,
+    ReferenceDigest,
     TransactionId,
 )
 from .models import ReconciliationError
@@ -112,22 +113,16 @@ def _date_window_for_cohort(
 def find_unique_reference_matches(
     observations: Sequence[NotificationObservation],
     transactions: Sequence[FinancialTransaction],
+    repeated_references: set[ReferenceDigest | None],
 ) -> tuple[ReferenceMatchCandidate, ...]:
     """Use ``_tieout.reconcile`` for exact 1:1 matching on non-empty reference digests.
 
-    Only references that appear exactly once on each side enter the engine:
-    ``_tieout`` breaks ties between repeated references by date proximity, and
-    proximity is not evidence.
+    ``repeated_references`` never enter the engine: ``_tieout`` breaks ties between
+    them by date proximity, and proximity is not evidence.
     """
-    obs_references = Counter(obs.reference_sha256 for obs in observations)
-    txn_references = Counter(txn.reference_sha256 for txn in transactions)
-    unique = {
-        reference
-        for reference, count in obs_references.items()
-        if reference is not None and count == 1 and txn_references[reference] == 1
-    }
-    ref_observations = [obs for obs in observations if obs.reference_sha256 in unique]
-    ref_transactions = [txn for txn in transactions if txn.reference_sha256 in unique]
+    excluded = repeated_references | {None}
+    ref_observations = [obs for obs in observations if obs.reference_sha256 not in excluded]
+    ref_transactions = [txn for txn in transactions if txn.reference_sha256 not in excluded]
     if not ref_observations or not ref_transactions:
         return ()
 

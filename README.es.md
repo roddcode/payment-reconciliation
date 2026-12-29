@@ -38,7 +38,7 @@ La demo ejecuta cinco situaciones en las que falla un lector que asume "notifica
 | --- | --- | --- |
 | Tormenta de reintentos | La misma notificación de S/ 25.00, 100 veces a la vez | Un pago y 99 reintentos sin efecto |
 | Dos pagos reales, mismo monto | Otros S/ 25.00 con una referencia distinta | Un segundo pago, no un duplicado |
-| Notificación sin dinero | S/ 40.00 que no aparecen en el estado de cuenta | `UNMATCHED`, sin respaldo financiero |
+| Notificación sin dinero | S/ 40.00 que no aparecen en el estado de cuenta | `UNMATCHED`, que se muestra como "Uncorroborated" |
 | Pagos indistinguibles | Dos notificaciones y dos filas de S/ 10.00, sin referencia | `AGGREGATE_AMBIGUOUS`: S/ 20.00 cuadran, nadie se empareja |
 | Entrada inválida | Un formato desconocido y un evento conocido con contenido alterado | Dos excepciones registradas que nunca cuentan como dinero |
 

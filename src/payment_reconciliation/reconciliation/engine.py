@@ -21,7 +21,7 @@ matching arithmetic passes through ``tieout_adapter``.
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -30,6 +30,7 @@ from ..domain import (
     FinancialTransaction,
     NotificationObservation,
     ObservationId,
+    ReferenceDigest,
     Provider,
     TransactionId,
     ensure_utc,
@@ -150,6 +151,33 @@ def _bipartite_components(
     return components
 
 
+def _cohorts_with_repeated_references(
+    observations: Sequence[NotificationObservation],
+    transactions: Sequence[FinancialTransaction],
+    consumed: set[ObservationId],
+    intraday_window: timedelta,
+) -> list[
+    tuple[list[NotificationObservation], list[FinancialTransaction], set[ReferenceDigest | None]]
+]:
+    """Cohorts of the remaining evidence, with the references repeated around them.
+
+    Repetitions are counted before the consumed observations leave: removing them
+    can hide a second copy or split the cohort, and neither makes a reference unique.
+    """
+    cohorts = []
+    for all_obs, all_txns in _bipartite_components(observations, transactions, intraday_window):
+        repeated = {
+            reference
+            for side in (all_obs, all_txns)
+            for reference, count in Counter(item.reference_sha256 for item in side).items()
+            if count > 1
+        }
+        remaining = [obs for obs in all_obs if obs.observation_id not in consumed]
+        for comp_obs, comp_txns in _bipartite_components(remaining, all_txns, intraday_window):
+            cohorts.append((comp_obs, comp_txns, repeated))
+    return cohorts
+
+
 def _extract_unknown_scope_references(
     observations: Sequence[NotificationObservation],
     unknown_txns: Sequence[FinancialTransaction],
@@ -253,8 +281,7 @@ def reconcile_evidence(
     # Group remaining evidence by known Provider.
     obs_by_provider: dict[Provider, list[NotificationObservation]] = defaultdict(list)
     for obs in ordered_obs:
-        if obs.observation_id not in consumed_obs_ids:
-            obs_by_provider[obs.provider].append(obs)
+        obs_by_provider[obs.provider].append(obs)
 
     txns_by_provider: dict[Provider, list[FinancialTransaction]] = defaultdict(list)
     for st in ordered_txns:
@@ -271,12 +298,13 @@ def reconcile_evidence(
 
     for provider in all_providers:
         # Phase 1: Cohorts by time compatibility only (no amount/currency filter).
-        cohorts = _bipartite_components(
+        cohorts = _cohorts_with_repeated_references(
             obs_by_provider.get(provider, ()),
             txns_by_provider.get(provider, ()),
+            consumed_obs_ids,
             cfg.intraday_window,
         )
-        for cohort_obs, cohort_txns in cohorts:
+        for cohort_obs, cohort_txns, repeated_references in cohorts:
             if not cohort_txns:
                 for obs in cohort_obs:
                     deferred_unmatched_obs.append((obs, False))
@@ -365,7 +393,9 @@ def reconcile_evidence(
                 # Phase 4: 1:1 settlement by unique mutual shared reference.
                 obs_map = {o.observation_id: o for o in part_obs}
                 txn_map = {t.transaction_id: t for t in part_txns}
-                ref_matches = find_unique_reference_matches(part_obs, part_txns)
+                ref_matches = find_unique_reference_matches(
+                    part_obs, part_txns, repeated_references
+                )
                 matched_obs_ids: set[ObservationId] = set()
                 matched_txn_ids: set[TransactionId] = set()
                 for candidate in ref_matches:

@@ -38,7 +38,7 @@ The demo runs five situations that break a naive "notification = sale" reader:
 | --- | --- | --- |
 | Retry storm | The same S/ 25.00 notification, 100 times at once | One payment, 99 retries without effect |
 | Two real payments, same amount | Another S/ 25.00 with a different reference | A second payment, not a duplicate |
-| Notification without money | S/ 40.00 that the statement does not contain | `UNMATCHED`, with no financial backing |
+| Notification without money | S/ 40.00 that the statement does not contain | `UNMATCHED`, shown as "Uncorroborated" |
 | Indistinguishable payments | Two S/ 10.00 notifications, two S/ 10.00 rows, no reference | `AGGREGATE_AMBIGUOUS`: S/ 20.00 balances, nobody is paired |
 | Bad input | An unknown format, and a known event with edited content | Two recorded exceptions, never counted as money |
 

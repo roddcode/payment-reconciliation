@@ -350,6 +350,47 @@ def test_duplicate_reference_across_midnight_is_never_settled_by_date_proximity(
     assert len(result.outcomes[0].transaction_ids) == 2
 
 
+def test_reference_repeated_in_an_unknown_scope_outcome_never_settles() -> None:
+    five_past = NOON + timedelta(minutes=5)
+    obs = [
+        _obs(1, 1000, reference="OP-SPLIT"),
+        _obs(
+            2, 2000, reference="OP-SPLIT", observed_on=date(2026, 5, 2), observed_at=five_past
+        ),
+    ]
+    txns = [
+        _txn(1, 3000, reference="OP-SPLIT", provider=None),
+        _txn(2, 2000, reference="OP-SPLIT", source_timestamp=five_past),
+    ]
+    result = reconcile_evidence(obs, txns, executed_at=NOON)
+
+    assert sorted(out.reason_code for out in result.outcomes) == [
+        ReasonCode.AGGREGATE_TOTALS_MATCH,
+        ReasonCode.SCOPE_UNKNOWN,
+    ]
+
+
+def test_reference_stays_repeated_when_the_bridging_observation_is_set_aside() -> None:
+    """The unknown-scope observation links both rows; without it each half looks unique."""
+    minutes = timedelta(minutes=1)
+    obs = [
+        _obs(1, 1000, reference="OP-TWICE"),
+        _obs(2, 5000, reference="OP-BRIDGE", observed_at=NOON + 10 * minutes),
+    ]
+    txns = [
+        _txn(1, 1000, reference="OP-TWICE", source_timestamp=NOON),
+        _txn(2, 1000, reference="OP-TWICE", source_timestamp=NOON + 20 * minutes),
+        _txn(3, 5000, reference="OP-BRIDGE", provider=None),
+    ]
+    result = reconcile_evidence(obs, txns, executed_at=NOON)
+
+    assert sorted(out.reason_code for out in result.outcomes) == [
+        ReasonCode.AGGREGATE_TOTALS_MATCH,
+        ReasonCode.NO_NOTIFICATION,
+        ReasonCode.SCOPE_UNKNOWN,
+    ]
+
+
 def test_equal_amounts_with_a_competing_grouping_are_unresolved() -> None:
     """20.00 may back the other 20.00 or the two 10.00 rows: nothing proves which."""
     amounts = (1000, 1000, 2000)
