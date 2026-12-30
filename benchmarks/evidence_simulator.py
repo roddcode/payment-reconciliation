@@ -38,6 +38,7 @@ from payment_reconciliation.reconciliation import (
     reconcile_database,
 )
 from payment_reconciliation.reconciliation.engine import is_time_compatible
+from payment_reconciliation.review_candidates import review_candidates
 from payment_reconciliation.storage import Database, read_observations, read_transactions
 
 DEVICE = "simulated-device"
@@ -87,6 +88,36 @@ class World:
     outcome_ids: frozenset[str]
     observation_origin: dict[ObservationId, int]
     transaction_origin: dict[TransactionId, int]
+    review_pairs: tuple[Pair, ...] = ()
+
+    def review_score(self, payments: Sequence[Payment]) -> ReviewScore:
+        """Count pairs, not distinct payments. The operator has made no decision."""
+        wrong = without_money = 0
+        for observation, transaction in self.review_pairs:
+            origin = self.observation_origin[observation]
+            if origin != self.transaction_origin[transaction]:
+                wrong += 1
+                without_money += int(not payments[origin].in_statement)
+        return ReviewScore(len(self.review_pairs) - wrong, wrong, without_money)
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewScore:
+    right: int = 0
+    wrong: int = 0
+    without_money: int = 0
+
+    @property
+    def precision(self) -> str:
+        total = self.right + self.wrong
+        return f"{self.right / total:.2%}" if total else "n/a"
+
+    def __add__(self, other: ReviewScore) -> ReviewScore:
+        return ReviewScore(
+            self.right + other.right,
+            self.wrong + other.wrong,
+            self.without_money + other.without_money,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,11 +161,15 @@ def observe(payments: Sequence[Payment], *, order_seed: int) -> World:
                 filename="simulated.csv",
             )
         result = reconcile_database(database)
+        review_pairs = tuple(
+            (obs.observation_id, txn.transaction_id) for obs, txn in review_candidates(database)
+        )
         observations = read_observations(database)
         transactions = read_transactions(database)
 
     by_row = sorted(transactions, key=lambda item: item.row_number)
     return World(
+        review_pairs=review_pairs,
         observations=observations,
         transactions=transactions,
         engine_pairs=tuple(
@@ -350,9 +385,11 @@ def main() -> None:
     print(f"{size:,} simulated payments per scenario, seeds {SEEDS.start} to {SEEDS.stop - 1}")
     for scenario in SCENARIOS:
         totals = dict.fromkeys([*GUESSES, "payment-reconciliation"], Score())
+        review = ReviewScore()
         for seed in SEEDS:
             payments = draw_payments(scenario, seed=seed)
             world = observe(payments, order_seed=seed)
+            review += world.review_score(payments)
             for name, guess in GUESSES.items():
                 pairs = guess(world.observations, world.transactions)
                 totals[name] += score(payments, world, pairs)
@@ -363,6 +400,12 @@ def main() -> None:
         for name, total in totals.items():
             print(f"  {name:<31}{total.right:>7}{total.wrong:>7}{total.without_money:>10}", end="")
             print(f"{total.missed:>8}{total.undecided:>11}")
+
+        print(
+            f"  Review suggestions (not confirmations): {review.right + review.wrong:,} pairs, "
+            f"{review.right:,} right, {review.wrong:,} wrong "
+            f"({review.without_money:,} without money), precision {review.precision}"
+        )
 
 
 if __name__ == "__main__":

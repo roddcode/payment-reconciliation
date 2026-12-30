@@ -23,6 +23,11 @@ estar alterado o ser idéntico al pago de otro cliente. `payment-reconciliation`
 afirmación, lo compara con un estado de cuenta independiente y reporta solo lo que la evidencia
 permite sostener.
 
+Al cerrar caja, permite responder dos preguntas: **¿Qué avisos tienen respaldo en el extracto?
+¿Cuáles requieren revisión?** No autoriza ventas, no identifica pedidos ni mueve dinero. Si llegan
+dos avisos iguales y el extracto muestra un solo ingreso, verifica el cobro en la billetera antes
+de entregar el producto.
+
 La demo muestra la diferencia. Envía **106 notificaciones que suman S/ 2,783.00**, contra un estado de
 cuenta que tiene S/ 70.00. El resultado:
 
@@ -30,7 +35,7 @@ cuenta que tiene S/ 70.00. El resultado:
 | --- | --- |
 | **S/ 50.00** | Demostrado: dos pagos, cada uno unido a su propia fila |
 | **S/ 20.00** | El dinero está, pero nada muestra quién pagó cada fila |
-| **S/ 40.00** | Notificado, sin dinero que lo respalde |
+| **S/ 40.00** | Notificado, sin un ingreso correspondiente en este extracto |
 
 ![Dashboard local después de la demo: S/ 50.00 corroborados, S/ 40.00 sin evidencia, 99 reintentos sin efecto y S/ 20.00 ambiguos](docs/assets/dashboard.png)
 
@@ -125,11 +130,28 @@ En la misma tienda, sin referencias y con la hora en cada fila del extracto:
 | Único candidato por monto y hora | 2,346 | 16 | 906 |
 | `payment-reconciliation` | 0 | 0 | 3,252 |
 
-Aquí este proyecto no confirma nada. Igual encuentra grupos cuyos totales cuadran, pero deja muchos
-avisos sin resolver. Aceptar al único candidato dentro de 15 minutos resolvería la mayoría de los pagos, y 12 de sus
-16 errores confirmarían un pago que no está en el extracto. Después de conciliar, `review-candidates` muestra un grupo más
-reducido para revisión manual: un aviso y una fila con hora, ambos sin referencia y sin otra opción
-en 15 minutos. Estas sugerencias no cambian los resultados ni los totales confirmados.
+La tercera fila tiene cero errores porque el motor no confirma nada sin referencia.
+La segunda acepta una pareja única por monto y hora. De sus 16 confirmaciones equivocadas,
+12 corresponden a pagos ausentes del extracto.
+
+### ¿Qué revisaría una persona?
+
+Después de conciliar, `review-candidates` solo muestra grupos ambiguos con un aviso y una fila con
+hora, ambos sin referencia y sin otra opción en 15 minutos. Las sugerencias no cambian el total
+confirmado.
+
+Dos clientes pagan S/ 25.00 con un minuto de diferencia. El primer pago no figura en el extracto
+y el segundo aviso nunca llega. Quedan un aviso y una fila que parecen encajar, pero pertenecen
+a pagos distintos. [Prueba este caso](tests/test_evidence_simulator.py):
+
+```bash
+uv run pytest -q tests/test_evidence_simulator.py -k review_queue
+```
+
+En el escenario sin referencias, **639 de 645 sugerencias** unieron datos del mismo pago
+(99.07% de precisión). Seis fueron incorrectas. En cuatro de esas seis, el pago notificado no figuraba
+en el extracto. Los otros tres escenarios no generaron sugerencias. Esta cifra mide las parejas
+sugeridas, no la cobertura de los 4,000 pagos ni las decisiones de una tienda. Reproduce los cuatro escenarios:
 
 ```bash
 uv run python benchmarks/evidence_simulator.py
@@ -211,6 +233,10 @@ que los reintentos no tengan efecto y mantenerlas separadas de la evidencia fina
 estado de cuenta las respalde.
 
 ## Límites de v0.1
+
+Queda pendiente la [validación en un teléfono físico](docs/SPEC.md#next-step). Guarda una copia de la
+base antes de actualizar: al iniciar se agrega una columna de origen que admite valores nulos.
+[No mezcles CSV y reportes de Yape para los mismos pagos](docs/LIMITATIONS.md).
 
 | Área | Estado actual |
 | --- | --- |

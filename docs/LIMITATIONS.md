@@ -40,6 +40,8 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
 - `review-candidates` uses a fixed 15-minute window even if reconciliation used a different one.
   It reads existing ambiguous groups across the database. Reconcile again to include new groups.
   Missing evidence can make a wrong candidate look unique. Verify the payment independently.
+  Simulator precision counts suggested pairs, not payments recovered or decisions made by people.
+  With no suggestions the simulator reports `n/a`.
 
 - **No LLM, no fuzzy matching, no scoring tiebreaks:** Determinism is not certainty. When
   evidence is insufficient (e.g., two identical `S/ 10.00` payments on the same day without

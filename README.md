@@ -22,6 +22,11 @@ A wallet app says "you received S/ 25.00". That message can arrive twice, arrive
 look exactly like another customer's payment. `payment-reconciliation` treats it as a claim, compares
 it with an independent bank or wallet statement, and reports only what the evidence supports.
 
+Use it at closing time to answer two questions: **Which notifications have statement evidence?
+Which ones still need a person to check?** It cannot authorize a sale, identify an order or move
+money. If the statement only shows one deposit for two identical alerts, check the wallet before
+handing over goods.
+
 The demo shows the difference. It sends **106 notifications that add up to S/ 2,783.00**, against a
 statement that holds S/ 70.00. The result:
 
@@ -29,7 +34,7 @@ statement that holds S/ 70.00. The result:
 | --- | --- |
 | **S/ 50.00** | Proven: two payments, each tied to its own statement row |
 | **S/ 20.00** | The money is there, but nothing shows who paid which row |
-| **S/ 40.00** | Notified, with no money behind it |
+| **S/ 40.00** | Notified, with no corresponding deposit in this statement |
 
 ![Local dashboard after the demo: S/ 50.00 corroborated, S/ 40.00 pending evidence, 99 retries without effect and S/ 20.00 ambiguous](docs/assets/dashboard.png)
 
@@ -122,11 +127,28 @@ shop, with no references but a time on every statement row:
 | Only candidate by amount and time | 2,346 | 16 | 906 |
 | `payment-reconciliation` | 0 | 0 | 3,252 |
 
-Here this project confirms nothing. It still finds groups whose totals balance, but leaves many
-notifications unresolved. Accepting the only candidate within 15 minutes would resolve most payments, and 12
-of its 16 errors would confirm a payment that is not in the statement. After reconciliation, `review-candidates` shows a narrower set for human
-review: ambiguous groups with one notification and one timed row, neither with a reference. Each must
-be the other's only option within 15 minutes. Suggestions never change outcomes or confirmed totals.
+The third row has zero errors because the engine confirms nothing without a reference.
+The second row is a baseline that accepts a unique pair by amount and time. Of its 16 wrong
+confirmations, 12 involve a payment missing from the statement.
+
+### What would a person review?
+
+After reconciliation, `review-candidates` only shows ambiguous groups with one notification and one
+timed row, both without a reference. Neither can have another candidate within 15 minutes.
+Suggestions never change a confirmed total.
+
+Suppose two customers pay S/ 25.00 a minute apart. The first payment is missing from the statement;
+the second notification never arrives. The surviving notification and row look unique, but they
+belong to different payments. [Run this exact case](tests/test_evidence_simulator.py):
+
+```bash
+uv run pytest -q tests/test_evidence_simulator.py -k review_queue
+```
+
+In the no-reference scenario, **639 of 645 suggestions** paired evidence from the same payment
+(99.07% precision). Six were wrong. In four of those six, the notified payment was missing from the
+statement. The other three scenarios produced no suggestions. This measures suggested pairs, not
+coverage of the 4,000 payments or the accuracy of a store's decisions. Reproduce all four scenarios:
 
 ```bash
 uv run python benchmarks/evidence_simulator.py
@@ -206,6 +228,9 @@ This project covers an earlier step: receiving unreliable phone notifications, m
 harmless, and keeping them separate from financial evidence until a statement supports them.
 
 ## Limits of v0.1
+
+[Release checks](docs/SPEC.md#next-step) are still open. Back up older databases before upgrading:
+initialization adds a nullable source column. Keep [CSV and Yape reporting periods separate](docs/LIMITATIONS.md).
 
 | Area | Current state |
 | --- | --- |
