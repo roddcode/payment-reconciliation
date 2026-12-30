@@ -6,11 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.1.0] - Unreleased
 
-First public release; not published yet.
+Release candidate checklist: [physical Android and statement validation](docs/SPEC.md#next-step)
+is pending. The emulator exercises synthetic notifications, not a live Yape payment.
+
+### Before upgrading
+
+Stop writers and make a consistent SQLite backup before opening an older database. Initialization
+adds a nullable origin column. Historical rows keep their original values. A legacy Yape CSV named
+`yape-report.xlsx` can block a report. If you need to roll back, keep the upgraded database separate
+and restore the backup with the previous build. Reconcile any activity since the backup first.
 
 ### Added
 
-- Deterministic payment reconciliation CLI (`payment-reconciliation`) with `demo`, `serve`, `import-csv`, `reconcile`, and `export` commands; `export` writes JSON or CSV to stdout or a file.
+- Deterministic payment reconciliation CLI (`payment-reconciliation`) with `demo`, `serve`, `import-csv`, `import-yape-report`, `reconcile`, `review-candidates`, and `export` commands; `export` writes JSON or CSV to stdout or a file.
 - Authenticated webhook `POST /webhooks/android-message487` for the AndroidMessage487 v1 text-notification contract: bearer token from `PAYRECON_WEBHOOK_TOKEN`, 64 KiB body limit, strict two-tier validation, and canonical-payload-hash idempotency (`202` accepted, `200` replay, `409` conflict, `400`/`401`/`413`/`422` rejections that write nothing). Accepts collector v1.2.1 and v1.3.0, whose `notification_key` is never treated as a payment identity.
 - Versioned parsers under an allowlisted emitter, display-hint, and grammar registry: the synthetic `yape/v1`, and the `yape/v2` and `plin/bbva/v1` messages reported by other public projects, which carry no reference. Unregistered formats and Plin from other banks are recorded as `UNKNOWN_PROVIDER_FORMAT` ingestion exceptions, never as money.
 - Independent CSV statement import (`import-csv`) with UTF-8 input, strict row validation, homogeneous provider scope per file, file-bytes idempotency, and all-or-nothing atomic writes.

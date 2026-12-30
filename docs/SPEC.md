@@ -997,7 +997,7 @@ Required response for the collector to consider the delivery delivered:
 | Domain (money, timestamps, evidence models) | `src/payment_reconciliation/domain/` | present: exact PEN minor units, UTC instants with a separate observed date, four typed identities, two independent evidence models |
 | Parsers (versioned Yape/Plin, explicit unknown-format rejection) | `src/payment_reconciliation/parsers/` | present for the synthetic `yape/v1` grammar and the reported `yape/v2` and `plin/bbva/v1` messages; Plin from any other bank is rejected explicitly |
 | Storage (schema, transactions, idempotency, counters) | `src/payment_reconciliation/storage/` | present: locked schema constant, WAL and per-connection pragmas, one `BEGIN IMMEDIATE` per write, counters in the same transaction as evidence |
-| Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | present: strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, idempotent CSV importer |
+| Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | present: strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, idempotent CSV importer and bounded Yape spreadsheet conversion |
 | Reconciliation (adapter, cohort phases, classifier) | `src/payment_reconciliation/reconciliation/` | present: private `_tieout` adapter, six-phase cohort classifier, four-way outcomes, and atomic SQLite persistence |
 | API and dashboard | `src/payment_reconciliation/api/` | present: authenticated webhook, JSON summary/outcomes API, and server-rendered live HTML dashboard |
 | CLI, examples, architecture/limits docs | `src/payment_reconciliation/cli.py`, `examples/`, `docs/` | present: Typer CLI (`demo`, `serve`, `import-csv`, `import-yape-report`, `reconcile`, `review-candidates`, `export`), AndroidMessage487 guide, architecture, limitations, and bilingual READMEs |
@@ -1031,7 +1031,7 @@ vendored engine's Apache-2.0 `LICENSE`. `THIRD_PARTY_NOTICES.md` records exact
 versions, licenses, and provenance for every third-party component: the vendored
 engine (tieout 0.1.0, commit `d0d9d9b2d3eeea2469f3db427fb41b38ea6a4067`, with
 per-module and per-test local deltas), runtime dependencies (FastAPI, Pydantic,
-Typer, Rich), development tools (pytest, Hypothesis, httpx, ruff, mypy), the
+Typer, Rich, Uvicorn, openpyxl), development tools (pytest, Hypothesis, httpx, ruff, mypy), the
 projects read for format compatibility without being dependencies, the strict CSV
 reader functions adapted from the tieout connector, and the MIT-licensed
 webhook-idempotency-demo pattern and repeat-delivery test baseline. No external
@@ -1073,3 +1073,17 @@ webhook-idempotency-demo pattern and repeat-delivery test baseline. No external
 
 Complete physical Android device validation (AndroidMessage487 + live Yape
 notifications + official statement export) before publishing v0.1.
+
+Use a dedicated device and an authorized account. Keep the workbook, raw payloads, SQLite files,
+identifiers and screenshots private. Record only the build, OS and app versions, counts and verdicts.
+
+1. Follow the [collector guide](../examples/android-message487/README.md). Check that a known
+   received payment is visible on the phone and the collector delivers it. Record any redaction
+   or unknown format as a failure to validate that path, not as a successful payment.
+2. Import the official report into the same isolated database. Compare the received amount and
+   Peru-to-UTC conversion locally. Reimport the same report and verify the count does not increase.
+3. Run `reconcile`, then `review-candidates`. A reference-free notification must not become an
+   individual confirmation. Compare the exported totals with the independent statement and investigate
+   unexplained differences before release.
+4. Record the result against the tested commit. A green synthetic suite or emulator run alone does
+   not satisfy this gate. Rebuild and check the distributions from the exact release commit.

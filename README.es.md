@@ -23,6 +23,11 @@ estar alterado o ser idéntico al pago de otro cliente. `payment-reconciliation`
 afirmación, lo compara con un estado de cuenta independiente y reporta solo lo que la evidencia
 permite sostener.
 
+Al cerrar caja, permite responder dos preguntas: **¿Qué avisos tienen respaldo en el extracto?
+¿Cuáles requieren revisión?** No autoriza ventas, no identifica pedidos ni mueve dinero. Si llegan
+dos avisos iguales y el extracto muestra un solo ingreso, verifica el cobro en la billetera antes
+de entregar el producto.
+
 La demo muestra la diferencia. Envía **106 notificaciones que suman S/ 2,783.00**, contra un estado de
 cuenta que tiene S/ 70.00. El resultado:
 
@@ -30,7 +35,7 @@ cuenta que tiene S/ 70.00. El resultado:
 | --- | --- |
 | **S/ 50.00** | Demostrado: dos pagos, cada uno unido a su propia fila |
 | **S/ 20.00** | El dinero está, pero nada muestra quién pagó cada fila |
-| **S/ 40.00** | Notificado, sin dinero que lo respalde |
+| **S/ 40.00** | Notificado, sin un ingreso correspondiente en este extracto |
 
 ![Dashboard local después de la demo: S/ 50.00 corroborados, S/ 40.00 sin evidencia, 99 reintentos sin efecto y S/ 20.00 ambiguos](docs/assets/dashboard.png)
 
@@ -228,6 +233,10 @@ que los reintentos no tengan efecto y mantenerlas separadas de la evidencia fina
 estado de cuenta las respalde.
 
 ## Límites de v0.1
+
+Queda pendiente la [validación en un teléfono físico](docs/SPEC.md#next-step). Guarda una copia de la
+base antes de actualizar: al iniciar se agrega una columna de origen que admite valores nulos.
+[No mezcles CSV y reportes de Yape para los mismos pagos](docs/LIMITATIONS.md).
 
 | Área | Estado actual |
 | --- | --- |

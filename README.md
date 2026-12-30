@@ -22,6 +22,11 @@ A wallet app says "you received S/ 25.00". That message can arrive twice, arrive
 look exactly like another customer's payment. `payment-reconciliation` treats it as a claim, compares
 it with an independent bank or wallet statement, and reports only what the evidence supports.
 
+Use it at closing time to answer two questions: **Which notifications have statement evidence?
+Which ones still need a person to check?** It cannot authorize a sale, identify an order or move
+money. If the statement only shows one deposit for two identical alerts, check the wallet before
+handing over goods.
+
 The demo shows the difference. It sends **106 notifications that add up to S/ 2,783.00**, against a
 statement that holds S/ 70.00. The result:
 
@@ -29,7 +34,7 @@ statement that holds S/ 70.00. The result:
 | --- | --- |
 | **S/ 50.00** | Proven: two payments, each tied to its own statement row |
 | **S/ 20.00** | The money is there, but nothing shows who paid which row |
-| **S/ 40.00** | Notified, with no money behind it |
+| **S/ 40.00** | Notified, with no corresponding deposit in this statement |
 
 ![Local dashboard after the demo: S/ 50.00 corroborated, S/ 40.00 pending evidence, 99 retries without effect and S/ 20.00 ambiguous](docs/assets/dashboard.png)
 
@@ -223,6 +228,9 @@ This project covers an earlier step: receiving unreliable phone notifications, m
 harmless, and keeping them separate from financial evidence until a statement supports them.
 
 ## Limits of v0.1
+
+[Release checks](docs/SPEC.md#next-step) are still open. Back up older databases before upgrading:
+initialization adds a nullable source column. Keep [CSV and Yape reporting periods separate](docs/LIMITATIONS.md).
 
 | Area | Current state |
 | --- | --- |
