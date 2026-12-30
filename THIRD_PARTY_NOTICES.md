@@ -150,16 +150,19 @@ stay with the Hypothesis files themselves.
 
 The following projects were read to understand notification and collector
 formats. **No code was copied from them, and none of them is a dependency of
-this repository.** No APK, application, or upstream script was executed.
+this repository.** Only AndroidMessage487 was run, in an emulator.
 
 | Project | Version / commit | License | How it is used |
 | --- | --- | --- | --- |
-| [AndroidMessage487](https://github.com/andre487/AndroidMessage487) | v1.2.1, `eab80f37e9f4e968db6e67a6509ee3d5f19b856d` | MIT | Documentation of the collector's webhook payload, bearer authentication, retry and acknowledgement behaviour, so our transport path is explicitly compatible in shape |
+| [AndroidMessage487](https://github.com/andre487/AndroidMessage487) | v1.2.1, `eab80f37e9f4e968db6e67a6509ee3d5f19b856d`; v1.3.0, `451248c6fa81390ac6b80e491857e6844023d48e` | MIT | Documentation of the collector's webhook payload, bearer authentication, retry and acknowledgement behaviour, so our transport path is explicitly compatible in shape |
 | [yape-sonido](https://github.com/EijunnN/yape-sonido) | v1.0, `0b37e5d57f57d07faf1c00eef4128ca281fd0f81` | No license identified in the audited source | Behaviour reference for Yape notification capture only |
 | [notificationlistenerback](https://github.com/EdixCarlos/notificationlistenerback) | `6531c7208750271bc4497dc56f2e4131330f0a6b` | No license identified in the audited source | Behaviour reference for wallet notification parsing only |
+| [NotiPago](https://github.com/angel113-cmyk/NotiPago) | `8b15677717200a4d29fd234251ff6cf8ee091591` | No license identified in the audited source | Wording of the Yape and Plin (BBVA) messages only |
+| [cuadre](https://github.com/S-kkipie/cuadre) | `54929bda05d10250f645f8e089b9a30e70bfbe57` | No license identified in the audited source | Wording of the Yape and Plin (BBVA) messages only |
+| [pagoOK](https://github.com/Sirveme/pagoOK) | `91219cc688d0d75e5dde808495b00f79c6182f85` | No license identified in the audited source | Wording of the Yape message only |
 
-Because no license was identified for `yape-sonido` and
-`notificationlistenerback`, no code, fixtures, regular expressions, or assets
+Because no license was identified for `yape-sonido`, `notificationlistenerback`,
+`NotiPago`, `cuadre` and `pagoOK`, no code, fixtures, regular expressions, or assets
 from them may be copied into this repository. Our Yape/Plin parsers are written
 from scratch and tested only against synthetic/anonymized fixtures.
 

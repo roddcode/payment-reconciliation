@@ -19,6 +19,7 @@ from benchmarks.evidence_simulator import (
     amount_and_date,
     draw_payments,
     observe,
+    only_candidate,
     reference_then_amount_and_date,
     score,
 )
@@ -140,3 +141,16 @@ def test_scenarios_are_reproducible_from_their_seed() -> None:
     for scenario in SCENARIOS:
         assert draw_payments(scenario, seed=7) == draw_payments(scenario, seed=7)
         assert draw_payments(scenario, seed=7) != draw_payments(scenario, seed=8)
+
+
+def test_only_candidate_is_misled_when_both_other_halves_are_lost() -> None:
+    """Why the engine does not confirm a payment for being the only one in sight."""
+    truth = [
+        Payment(1000, 0, 600, in_statement=False),
+        Payment(1000, 0, 605, notifications=0),
+    ]
+    world = observe(truth, order_seed=1)
+
+    guessed = score(truth, world, only_candidate(world.observations, world.transactions))
+    assert (guessed.wrong, guessed.without_money) == (1, 1)
+    assert score(truth, world, world.engine_pairs).wrong == 0

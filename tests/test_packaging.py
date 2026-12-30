@@ -760,6 +760,7 @@ _COPY_IGNORE: Final = shutil.ignore_patterns(
     "*.egg-info",
     "odd",
     ".atl",
+    ".lab",
     "WRITING_NOTES.md",
 )
 _INTERNAL_FILES: Final = {
@@ -853,6 +854,8 @@ def test_built_wheel_and_sdist_ship_legal_files_and_no_internal_files(
         assert wheel.read(package_license) == legal["src/payment_reconciliation/_tieout/LICENSE"]
         assert _license_file_metadata(metadata) == expected_license_files
         assert _internal_members(wheel_names) == set()
+        # Without the marker, type checkers ignore this package's annotations.
+        assert "payment_reconciliation/py.typed" in wheel_names
 
     with tarfile.open(sdist_path, "r:gz") as sdist:
         names = sdist.getnames()

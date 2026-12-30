@@ -12,7 +12,7 @@ First public release; not published yet.
 
 - Deterministic payment reconciliation CLI (`payment-reconciliation`) with `demo`, `serve`, `import-csv`, `reconcile`, and `export` commands; `export` writes JSON or CSV to stdout or a file.
 - Authenticated webhook `POST /webhooks/android-message487` for the AndroidMessage487 v1 text-notification contract: bearer token from `PAYRECON_WEBHOOK_TOKEN`, 64 KiB body limit, strict two-tier validation, and canonical-payload-hash idempotency (`202` accepted, `200` replay, `409` conflict, `400`/`401`/`413`/`422` rejections that write nothing). Accepts collector v1.2.1 and v1.3.0, whose `notification_key` is never treated as a payment identity.
-- Synthetic `yape/v1` parser under an allowlisted emitter, display-hint, and grammar registry. Unregistered formats and Plin notifications are recorded as `UNKNOWN_PROVIDER_FORMAT` ingestion exceptions, never as money.
+- Versioned parsers under an allowlisted emitter, display-hint, and grammar registry: the synthetic `yape/v1`, and the `yape/v2` and `plin/bbva/v1` messages reported by other public projects, which carry no reference. Unregistered formats and Plin from other banks are recorded as `UNKNOWN_PROVIDER_FORMAT` ingestion exceptions, never as money.
 - Independent CSV statement import (`import-csv`) with UTF-8 input, strict row validation, homogeneous provider scope per file, file-bytes idempotency, and all-or-nothing atomic writes.
 - Six-phase deterministic reconciliation over SQLite evidence with four outcome classes (`UNAMBIGUOUS_MATCH`, `AGGREGATE_AMBIGUOUS`, `UNMATCHED`, `CONTRADICTORY`) and the locked reason-code vocabulary. Currencies never mix, shared-reference conflicts are explicit, and ambiguous groups are never paired.
 - Scoped reconciliation with `--provider`, `--date-from`, and `--date-to`; invalid date ranges exit with code `2` before opening SQLite, and outcomes crossing the scope boundary stay intact and are reported as not re-checked. `reconcile` and `export` reject a missing database with exit code `2`.
@@ -26,7 +26,7 @@ First public release; not published yet.
 
 ### Known limitations
 
-- Only the synthetic `yape/v1` grammar is registered. Real-device validation with AndroidMessage487 and live Yape notifications, and a verified Plin format, are pending.
+- The registered Yape and Plin (BBVA) messages follow reports from other projects. Validation with a real phone and real wallet notifications is pending.
 - `PEN` is the only supported currency; there is no currency conversion, fuzzy matching, LLM use, or invoice/order linking.
 - Designed for one local SQLite file and a single node, not multi-tenant or distributed operation.
 - Security limits, including the anonymous loopback dashboard, are listed in [`SECURITY.md`](SECURITY.md).

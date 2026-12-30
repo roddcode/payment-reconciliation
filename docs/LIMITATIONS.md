@@ -13,20 +13,19 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
 
 ## Wallet and currency scope
 
-- **Real Yape messages may never be confirmed individually:** [yape-sonido](https://github.com/EijunnN/yape-sonido)
-  reports the text it saw on an Android 16 phone: masked payer, amount and a 3-digit security code,
-  with no operation number. We have not verified it. If it is right, `yape/v1` rejects that message,
-  and even a parser that accepted it would find no reference to match. Those payments could only be
-  reported as ambiguous or unmatched.
+- **Reported Yape and Plin messages are never confirmed one by one:** Unrelated public projects
+  report the same Yape text: payer, amount and a 3-digit security code, with no operation number.
+  Two of them report the BBVA text for Plin, which has no number either. `yape/v2` and
+  `plin/bbva/v1` read both, but without a reference those payments can only be ambiguous or
+  unmatched. We have not verified either message on a phone.
 - **Android 15 and later can hide the text:** The system hides notification content from listener
   apps when it detects a code. The [collector guide](../examples/android-message487/README.md)
   lists what triggered it on an emulator.
-- **Yape synthetic grammar only (`yape/v1`):** Only the documented synthetic `yape/v1` notification
-  shape is registered. Real-world template variations will be rejected explicitly as
-  `UNKNOWN_PROVIDER_FORMAT` until verified and registered as a new parser version.
-- **No Plin parser registered:** Plin is a multi-emitter channel with per-bank notification formats.
-  No Plin format has been verified in v0.1, so Plin notifications are rejected explicitly rather
-  than guessed.
+- **Three message formats only:** Any other wording is rejected explicitly as
+  `UNKNOWN_PROVIDER_FORMAT` until it is registered as a new parser version. Plin is sent by each
+  bank's own app, and only the BBVA message is registered.
+- **No import of the Yape report:** Yape emails a `ReporteTransacciones` spreadsheet. We could not
+  verify all of its columns, so the statement must be converted to the documented CSV first.
 - **PEN only at domain boundary:** `Money` enforces `PEN` (integer minor units, strictly positive,
   no rounding) in v0.1. There is no currency conversion.
 
