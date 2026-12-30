@@ -304,6 +304,9 @@ def import_yape_report_cmd(
         raise typer.Exit(code=2)
     try:
         report = convert_yape_report(report_path.read_bytes())
+    except OSError:
+        _console.print("[red]Import rejected:[/red] yape_report_unreadable")
+        raise typer.Exit(code=1) from None
     except CsvStatementError as exc:
         _console.print(f"[red]Import rejected:[/red] {exc}")
         raise typer.Exit(code=1) from None

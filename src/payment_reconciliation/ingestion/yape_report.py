@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import csv
 import io
+import zlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
 from typing import Final
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
@@ -25,6 +25,8 @@ from zipfile import BadZipFile
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
+from ..domain.errors import DomainError
+from ..domain.money import parse_money
 from .csv_statement import CsvStatementError
 
 YAPE_REPORT_FILENAME: Final = "yape-report.xlsx"
@@ -76,7 +78,15 @@ def convert_yape_report(raw_bytes: bytes) -> YapeReport:
 def _read_rows(raw_bytes: bytes) -> list[tuple[object, ...]]:
     try:
         workbook = load_workbook(io.BytesIO(raw_bytes), data_only=True)
-    except (BadZipFile, InvalidFileException, KeyError, OSError, ParseError, ValueError):
+    except (
+        BadZipFile,
+        InvalidFileException,
+        KeyError,
+        OSError,
+        ParseError,
+        ValueError,
+        zlib.error,
+    ):
         raise CsvStatementError("yape_report_unreadable") from None
     return list(workbook.worksheets[0].iter_rows(values_only=True)) if workbook.worksheets else []
 
@@ -90,16 +100,12 @@ def _find_header(rows: list[tuple[object, ...]]) -> tuple[int, dict[str, int]]:
 
 
 def _amount(value: object, row_number: int) -> str:
-    """Accept a text or numeric cell; ``str`` of a float is its shortest exact form."""
+    """Use the same decimal grammar and integer bounds as CSV before opening SQLite."""
     try:
-        if isinstance(value, bool) or not isinstance(value, int | float | str):
-            raise InvalidOperation
-        amount = Decimal(str(value).strip())
-        if not amount.is_finite() or amount <= 0 or amount != amount.quantize(Decimal("0.01")):
-            raise InvalidOperation
-    except InvalidOperation:
+        minor = parse_money(str(value).strip()).amount_minor
+    except DomainError:
         raise CsvStatementError("yape_report_amount", row_number) from None
-    return f"{amount:.2f}"
+    return f"{minor // 100}.{minor % 100:02d}"
 
 
 def _instant(value: object, row_number: int) -> datetime:
@@ -109,9 +115,9 @@ def _instant(value: object, row_number: int) -> datetime:
             if isinstance(value, datetime)
             else datetime.strptime(str(value).strip(), "%d/%m/%Y %H:%M:%S")  # noqa: DTZ007
         )
-    except ValueError:
+        return local.replace(tzinfo=_PERU, microsecond=0).astimezone(UTC)
+    except (ValueError, OverflowError):
         raise CsvStatementError("yape_report_date", row_number) from None
-    return local.replace(tzinfo=_PERU, microsecond=0).astimezone(UTC)
 
 
 __all__ = ["YAPE_REPORT_FILENAME", "YapeReport", "convert_yape_report"]

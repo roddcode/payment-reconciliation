@@ -7,9 +7,12 @@ reports. Every row here is invented.
 from __future__ import annotations
 
 import io
+import zlib
 from datetime import UTC, date, datetime
 from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 from openpyxl import Workbook
 from typer.testing import CliRunner
 
@@ -26,7 +29,12 @@ RUNNER = CliRunner()
 # Excel date cells have no time zone.
 NAIVE_CELL = datetime(2026, 5, 13, 9, 5, 1)  # noqa: DTZ001
 HEADER: list[object] = [
-    "Tipo de Transacción", "Origen", "Destino", "Monto", "Mensaje", "Fecha de operación"
+    "Tipo de Transacción",
+    "Origen",
+    "Destino",
+    "Monto",
+    "Mensaje",
+    "Fecha de operación",
 ]
 ROWS: list[list[object]] = [
     ["TE PAGÓ", "Persona Uno", "Mi Tienda", 25.1, "gracias", "14/05/2026 20:32:07"],
@@ -99,13 +107,17 @@ def test_an_unexpected_report_is_rejected_whole_without_creating_a_database(
     tmp_path: Path,
 ) -> None:
     unknown_type: list[list[object]] = [
-        HEADER, ROWS[0], ["DEVOLUCIÓN", "a", "b", 1, None, "14/05/2026 11:00:00"]
+        HEADER,
+        ROWS[0],
+        ["DEVOLUCIÓN", "a", "b", 1, None, "14/05/2026 11:00:00"],
     ]
     month_first: list[list[object]] = [
-        HEADER, ["TE PAGÓ", "a", "b", 1, None, "05/14/2026 11:00:00"]
+        HEADER,
+        ["TE PAGÓ", "a", "b", 1, None, "05/14/2026 11:00:00"],
     ]
     sub_cent: list[list[object]] = [
-        HEADER, ["TE PAGÓ", "a", "b", 1.005, None, "14/05/2026 11:00:00"]
+        HEADER,
+        ["TE PAGÓ", "a", "b", 1.005, None, "14/05/2026 11:00:00"],
     ]
     cases = {
         "yape_report_type row 5": _report(tmp_path, unknown_type).read_bytes(),
@@ -129,3 +141,42 @@ def test_a_missing_report_is_a_usage_error(tmp_path: Path) -> None:
 
     assert code == 2
     assert "File not found:" in output
+
+
+@pytest.mark.parametrize("amount", ["1.000", "1.230", "1e2", "1_000", "92233720368547758.08"])
+def test_bad_report_amount_is_rejected_before_storage(tmp_path: Path, amount: str) -> None:
+    db = tmp_path / "bad.sqlite3"
+    row = [*ROWS[0]]
+    row[3] = amount
+    assert _import(_report(tmp_path, [HEADER, ROWS[0], row]), db) == (
+        1,
+        "Import rejected: yape_report_amount row 5",
+    )
+    assert not db.exists()
+
+
+def test_overflow_in_peru_to_utc_conversion(tmp_path: Path) -> None:
+    db = tmp_path / "bad.sqlite3"
+    row = [*ROWS[0][:-1], "31/12/9999 20:00:00"]
+    assert _import(_report(tmp_path, [HEADER, row]), db) == (
+        1,
+        "Import rejected: yape_report_date row 4",
+    )
+    assert not db.exists()
+
+
+@pytest.mark.parametrize(
+    ("target", "error"),
+    [
+        ("pathlib.Path.read_bytes", PermissionError()),
+        ("payment_reconciliation.ingestion.yape_report.load_workbook", zlib.error()),
+    ],
+)
+def test_unreadable_report_is_a_controlled_error(
+    tmp_path: Path, target: str, error: Exception
+) -> None:
+    db = tmp_path / "bad.sqlite3"
+    path = _report(tmp_path, [HEADER, ROWS[0]])
+    with patch(target, side_effect=error):
+        assert _import(path, db) == (1, "Import rejected: yape_report_unreadable")
+    assert not db.exists()
