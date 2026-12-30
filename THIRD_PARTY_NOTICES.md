@@ -47,7 +47,7 @@ commit. All paths are relative to `src/payment_reconciliation/_tieout/`.
 | `src/tieout/__init__.py` | `__init__.py` | adapted: package docstring and `__all__` without `load_spec` |
 | `src/tieout/cli.py` | none | not vendored: this project owns its own command-line interface |
 | `src/tieout/connectors/{__init__,csv,stripe,camt}.py` | none | not vendored: Stripe payouts and CAMT.053 statements are outside the approved contract, and the generic CSV connector (column mapping, external/content ids, signed amounts, row exclusions) is not this project's statement contract; vendoring it would also add `defusedxml` and `click`. Its strict reader primitives (`check_header`, `iter_rows`) were adapted into `src/payment_reconciliation/ingestion/csv_statement.py` with a local-change notice (see below) |
-| `src/tieout/py.typed` | none | not vendored: the distribution does not yet advertise PEP 561 typing |
+| `src/tieout/py.typed` | none | not vendored: this project ships its own marker |
 
 No matching, money, record, classification, or reporting behavior was changed by
 vendoring. The observable differences are the module namespace, the absence of
@@ -123,6 +123,7 @@ Pinned in `pyproject.toml`, resolved exactly in `uv.lock`.
 | [pydantic](https://github.com/pydantic/pydantic) | 2.14.4 | MIT | Strict request/parser validation, and the vendored spec/rule models |
 | [typer](https://github.com/fastapi/typer) | 0.29.3 | MIT | Command-line interface |
 | [rich](https://github.com/Textualize/rich) | 14.3.4 | MIT | Terminal output |
+| [openpyxl](https://foss.heptapod.net/openpyxl/openpyxl) | 3.1.5 | MIT | Reading the spreadsheet Yape emails (`import-yape-report`) |
 | [uvicorn](https://github.com/encode/uvicorn) | 0.55.0 | BSD-3-Clause | ASGI server for the webhook and live dashboard |
 
 License values were read from each installed distribution's metadata

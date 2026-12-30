@@ -141,6 +141,9 @@ uv run payment-reconciliation serve --db payments.sqlite3
 # 2. Import the statement
 uv run payment-reconciliation import-csv fixtures/statements/v1/may-2026.csv --db payments.sqlite3
 
+# Or import the spreadsheet Yape emails you
+uv run payment-reconciliation import-yape-report ReporteTransacciones.xlsx --db payments.sqlite3
+
 # 3. Reconcile, optionally for one provider or date range
 uv run payment-reconciliation reconcile --db payments.sqlite3 --provider yape --date-from 2026-05-01 --date-to 2026-05-31
 
@@ -154,6 +157,9 @@ In PowerShell, set the token with `$env:PAYRECON_WEBHOOK_TOKEN = "replace-with-a
   notifications to the webhook.
 - A statement belongs to one provider: name it on every row or leave it blank on every row. A file
   that mixes both is rejected.
+- `import-yape-report` keeps only the payments you received. Names, messages and your phone number are
+  not stored. Import periods that do not overlap: the same payment in two different reports counts
+  twice.
 - `reconcile` with a filter replaces only results that are entirely inside it. A result that crosses
   the boundary stays as it was, even if new evidence contradicts it, and the command tells you so.
   Run it without filters to check everything.

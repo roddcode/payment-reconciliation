@@ -5,6 +5,7 @@ Commands:
   SQLite + FastAPI backend and serve the live HTML dashboard.
 - ``serve``: start the authenticated webhook and live HTML dashboard server.
 - ``import-csv``: atomically and idempotently import an independent CSV statement.
+- ``import-yape-report``: import the payments received in the spreadsheet Yape emails.
 - ``reconcile``: run deterministic reconciliation over SQLite evidence.
 - ``export``: export reconciliation outcomes and counters as JSON or CSV.
 """
@@ -32,8 +33,10 @@ from .api import WEBHOOK_TOKEN_ENV, build_dashboard_snapshot, create_app
 from .api.app import is_loopback_host
 from .domain import Provider
 from .ingestion import (
+    YAPE_REPORT_FILENAME,
     CsvStatementError,
     WebhookIngestor,
+    convert_yape_report,
     import_statement,
     validate_envelope,
 )
@@ -285,14 +288,37 @@ def import_csv_cmd(
     if not csv_path.is_file():
         _console.print(f"[red]File not found:[/red] {csv_path}")
         raise typer.Exit(code=2)
+    _import_statement(db, filename=csv_path.name, raw_bytes=csv_path.read_bytes())
+
+
+@app.command("import-yape-report")
+def import_yape_report_cmd(
+    report_path: Annotated[
+        Path, typer.Argument(help="Path to the ReporteTransacciones .xlsx file from Yape.")
+    ],
+    db: Annotated[Path, typer.Option("--db", help="SQLite database path.")] = DEFAULT_DB,
+) -> None:
+    """Import the payments received in a Yape report, without names or messages."""
+    if not report_path.is_file():
+        _console.print(f"[red]File not found:[/red] {report_path}")
+        raise typer.Exit(code=2)
+    try:
+        report = convert_yape_report(report_path.read_bytes())
+    except OSError:
+        _console.print("[red]Import rejected:[/red] yape_report_unreadable")
+        raise typer.Exit(code=1) from None
+    except CsvStatementError as exc:
+        _console.print(f"[red]Import rejected:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+    _import_statement(db, filename=YAPE_REPORT_FILENAME, raw_bytes=report.csv_bytes)
+    _console.print(f"Skipped {report.skipped} payment(s) you sent or withdrew.")
+
+
+def _import_statement(db: Path, *, filename: str, raw_bytes: bytes) -> None:
     database = Database(db)
     database.initialize()
     try:
-        result = import_statement(
-            database,
-            filename=csv_path.name,
-            raw_bytes=csv_path.read_bytes(),
-        )
+        result = import_statement(database, filename=filename, raw_bytes=raw_bytes)
     except CsvStatementError as exc:
         _console.print(f"[red]Import rejected:[/red] {exc}")
         raise typer.Exit(code=1) from None
