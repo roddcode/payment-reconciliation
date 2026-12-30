@@ -16,11 +16,13 @@ from __future__ import annotations
 import csv
 import io
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
+from itertools import islice
 from typing import Final
 from xml.etree.ElementTree import ParseError
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
@@ -30,6 +32,11 @@ from ..domain.money import parse_money
 from .csv_statement import CsvStatementError
 
 YAPE_REPORT_FILENAME: Final = "yape-report.xlsx"
+MAX_REPORT_BYTES: Final = 4 * 1024**2
+_MAX_EXPANDED: Final = 16 * 1024**2
+_MAX_ENTRIES: Final = 256
+_MAX_ROWS: Final = 10_000
+_MAX_COLUMNS: Final = 64
 _TYPE: Final = "Tipo de Transacción"
 _AMOUNT: Final = "Monto"
 _DATE: Final = "Fecha de operación"
@@ -51,13 +58,60 @@ class YapeReport:
 
 def convert_yape_report(raw_bytes: bytes) -> YapeReport:
     """Return the received payments as a statement CSV, or reject the whole report."""
-    rows = _read_rows(raw_bytes)
+    if len(raw_bytes) > MAX_REPORT_BYTES:
+        raise CsvStatementError("yape_report_limit")
+    try:
+        with ZipFile(io.BytesIO(raw_bytes)) as archive:
+            entries = archive.infolist()
+            if len(entries) > _MAX_ENTRIES or sum(e.file_size for e in entries) > _MAX_EXPANDED:
+                raise CsvStatementError("yape_report_limit")
+        workbook = load_workbook(
+            io.BytesIO(raw_bytes), read_only=True, data_only=True, keep_links=False
+        )
+        try:
+            if not workbook.worksheets:
+                raise CsvStatementError("yape_report_header")
+            sheet = workbook.worksheets[0]
+            if (sheet.max_row or 0) > _MAX_ROWS or (sheet.max_column or 0) > _MAX_COLUMNS:
+                raise CsvStatementError("yape_report_limit")
+            # Ignore understated worksheet dimensions: never silently truncate a report.
+            sheet.reset_dimensions()
+            return _convert_rows(_bounded(sheet.iter_rows(values_only=True)))
+        finally:
+            workbook.close()
+    except CsvStatementError:
+        raise
+    except (
+        BadZipFile,
+        InvalidFileException,
+        KeyError,
+        OSError,
+        ParseError,
+        ValueError,
+        EOFError,
+        OverflowError,
+        NotImplementedError,
+        TypeError,
+        IndexError,
+        zlib.error,
+    ):
+        raise CsvStatementError("yape_report_unreadable") from None
+
+
+def _bounded(rows: Iterator[tuple[object, ...]]) -> Iterator[tuple[object, ...]]:
+    for number, row in enumerate(rows, 1):
+        if number > _MAX_ROWS or len(row) > _MAX_COLUMNS:
+            raise CsvStatementError("yape_report_limit")
+        yield tuple(row) + (None,) * (_MAX_COLUMNS - len(row))
+
+
+def _convert_rows(rows: Iterator[tuple[object, ...]]) -> YapeReport:
     header_index, columns = _find_header(rows)
     output = io.StringIO()
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(["date", "amount", "currency", "provider", "timestamp"])
     skipped = 0
-    for row_number, row in enumerate(rows[header_index + 1 :], start=header_index + 2):
+    for row_number, row in enumerate(rows, start=header_index + 2):
         if all(cell is None for cell in row):
             continue
         movement = row[columns[_TYPE]]
@@ -75,24 +129,8 @@ def convert_yape_report(raw_bytes: bytes) -> YapeReport:
     return YapeReport(csv_bytes=output.getvalue().encode("utf-8"), skipped=skipped)
 
 
-def _read_rows(raw_bytes: bytes) -> list[tuple[object, ...]]:
-    try:
-        workbook = load_workbook(io.BytesIO(raw_bytes), data_only=True)
-    except (
-        BadZipFile,
-        InvalidFileException,
-        KeyError,
-        OSError,
-        ParseError,
-        ValueError,
-        zlib.error,
-    ):
-        raise CsvStatementError("yape_report_unreadable") from None
-    return list(workbook.worksheets[0].iter_rows(values_only=True)) if workbook.worksheets else []
-
-
-def _find_header(rows: list[tuple[object, ...]]) -> tuple[int, dict[str, int]]:
-    for index, row in enumerate(rows[:_HEADER_SEARCH_ROWS]):
+def _find_header(rows: Iterator[tuple[object, ...]]) -> tuple[int, dict[str, int]]:
+    for index, row in enumerate(islice(rows, _HEADER_SEARCH_ROWS)):
         names = [cell.strip() if isinstance(cell, str) else cell for cell in row]
         if all(names.count(column) == 1 for column in _COLUMNS):
             return index, {column: names.index(column) for column in _COLUMNS}
@@ -120,4 +158,4 @@ def _instant(value: object, row_number: int) -> datetime:
         raise CsvStatementError("yape_report_date", row_number) from None
 
 
-__all__ = ["YAPE_REPORT_FILENAME", "YapeReport", "convert_yape_report"]
+__all__ = ["MAX_REPORT_BYTES", "YAPE_REPORT_FILENAME", "YapeReport", "convert_yape_report"]

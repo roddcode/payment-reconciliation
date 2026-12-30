@@ -412,6 +412,7 @@ rejected whole.
 
 | Rule | Decision |
 | --- | --- |
+| Workbook limits | 4 MiB on disk, 16 MiB of declared uncompressed data, 256 ZIP entries, and 10,000 rows by 64 columns on the first worksheet; excess returns `yape_report_limit` before storage |
 | Header | one row among the first 20 with `Tipo de Transacción`, `Origen`, `Destino`, `Monto`, `Mensaje`, `Fecha de operación` |
 | Movements | `TE PAGÓ` is imported; `PAGASTE` and `GIRASTE` are counted and skipped; any other value rejects the report |
 | Amount | text or number, strictly positive, at most two decimals, never rounded |
@@ -419,7 +420,7 @@ rejected whole.
 | Reference | none in the report, always `NULL` |
 | Not stored | names, messages, and the original file name, which contains a phone number; the statement is recorded as `yape-report.xlsx` |
 | Identity | the hash of the converted CSV, so the same period downloaded twice is a no-op |
-| Rejection | `yape_report_unreadable`, `yape_report_header`, `yape_report_type`, `yape_report_amount`, or `yape_report_date`, with the spreadsheet row; no database is created |
+| Rejection | `yape_report_unreadable`, `yape_report_header`, `yape_report_type`, `yape_report_amount`, or `yape_report_date`, with the spreadsheet row for type, amount and date errors; no database is created |
 
 ### 6.2 Review suggestions
 

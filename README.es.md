@@ -164,6 +164,7 @@ En PowerShell, define el token con `$env:PAYRECON_WEBHOOK_TOKEN = "reemplaza-con
   notificaciones al webhook.
 - Un estado de cuenta pertenece a un proveedor: nómbralo en todas las filas o déjalo vacío en todas.
   Un archivo que mezcla ambas cosas se rechaza.
+- Límites de Excel: 4 MiB en disco, 16 MiB descomprimidos declarados, 256 entradas ZIP y 10,000 filas por 64 columnas en la primera hoja.
 - `import-yape-report` conserva solo los pagos que recibiste. No guarda nombres, mensajes ni tu número
   de teléfono. Importa períodos que no se superpongan: el mismo pago en dos reportes distintos cuenta
   dos veces.

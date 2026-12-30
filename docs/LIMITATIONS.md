@@ -24,6 +24,7 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
 - **Three message formats only:** Any other wording is rejected explicitly as
   `UNKNOWN_PROVIDER_FORMAT` until it is registered as a new parser version. Plin is sent by each
   bank's own app, and only the BBVA message is registered.
+- **Workbook limits:** 4 MiB on disk, 16 MiB of declared uncompressed data, 256 ZIP entries, and 10,000 rows by 64 columns on the first worksheet. These are input limits, not a process memory guarantee. Import only trusted reports.
 - **The Yape report format is unofficial:** Yape publishes no specification. `import-yape-report`
   follows the columns seen in public copies from 2024 and 2025, assumes Peruvian time, and rejects any
   other layout. The report has no operation number. Two reports whose periods overlap repeat their

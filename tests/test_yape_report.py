@@ -11,6 +11,7 @@ import zlib
 from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from openpyxl import Workbook
@@ -170,7 +171,7 @@ def test_overflow_in_peru_to_utc_conversion(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("target", "error"),
     [
-        ("pathlib.Path.read_bytes", PermissionError()),
+        ("pathlib.Path.open", PermissionError()),
         ("payment_reconciliation.ingestion.yape_report.load_workbook", zlib.error()),
     ],
 )
@@ -256,3 +257,29 @@ def test_new_competitor_suppresses_a_stored_singleton(tmp_path: Path, extra: str
         "No candidates for review.\n",
         "",
     )
+
+
+@pytest.mark.parametrize("case", ["file", "expanded", "rows", "columns", "entries"])
+def test_report_resource_limits_reject_before_storage(tmp_path: Path, case: str) -> None:
+    path = _report(tmp_path, [HEADER, ROWS[0]])
+    db = tmp_path / "bad.sqlite3"
+    if case == "file":
+        with path.open("ab") as stream:
+            stream.truncate(4 * 1024**2 + 1)
+    elif case in {"rows", "columns"}:
+        workbook = Workbook()
+        sheet = workbook.active
+        assert sheet is not None
+        sheet.append(HEADER)
+        sheet.append(ROWS[0])
+        sheet["A10001" if case == "rows" else "BM2"] = "unexpected"
+        workbook.save(path)
+    else:
+        with ZipFile(path, "a", compression=ZIP_DEFLATED) as archive:
+            if case == "expanded":
+                archive.writestr("extra", bytes(16 * 1024**2))
+            else:
+                for i in range(257):
+                    archive.writestr(f"extra-{i}", b"")
+    assert _import(path, db) == (1, "Import rejected: yape_report_limit")
+    assert not db.exists()
