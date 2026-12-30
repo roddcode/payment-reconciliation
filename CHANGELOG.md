@@ -15,6 +15,7 @@ First public release; not published yet.
 - Versioned parsers under an allowlisted emitter, display-hint, and grammar registry: the synthetic `yape/v1`, and the `yape/v2` and `plin/bbva/v1` messages reported by other public projects, which carry no reference. Unregistered formats and Plin from other banks are recorded as `UNKNOWN_PROVIDER_FORMAT` ingestion exceptions, never as money.
 - Independent CSV statement import (`import-csv`) with UTF-8 input, strict row validation, homogeneous provider scope per file, file-bytes idempotency, and all-or-nothing atomic writes.
 - `review-candidates` lists ambiguous pairs for human review without changing confirmed totals.
+- Distinct Yape reports with a shared amount and UTC second are rejected whole. Back up older databases before initialization adds `statements.source_kind`.
 - Oversized Yape workbooks fail with `yape_report_limit` before storage.
 - `import-yape-report`: imports the payments received in the spreadsheet Yape emails, without storing names, messages, or the phone number.
 - Six-phase deterministic reconciliation over SQLite evidence with four outcome classes (`UNAMBIGUOUS_MATCH`, `AGGREGATE_AMBIGUOUS`, `UNMATCHED`, `CONTRADICTORY`) and the locked reason-code vocabulary. Currencies never mix, shared-reference conflicts are explicit, and ambiguous groups are never paired.

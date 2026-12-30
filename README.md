@@ -163,8 +163,9 @@ In PowerShell, set the token with `$env:PAYRECON_WEBHOOK_TOKEN = "replace-with-a
   that mixes both is rejected.
 - Yape workbook limits: 4 MiB on disk, 16 MiB of declared uncompressed data, 256 ZIP entries, and 10,000 rows by 64 columns on the first worksheet.
 - `import-yape-report` keeps only the payments you received. Names, messages and your phone number are
-  not stored. Import periods that do not overlap: the same payment in two different reports counts
-  twice.
+  not stored. Replaying the same converted report adds nothing. If a different report repeats an
+  amount in the same second, the whole import stops at `yape_report_overlap`. Check the indicated
+  row and request a non-overlapping period. A collision does not prove a duplicate.
 - `reconcile` with a filter replaces only results that are entirely inside it. A result that crosses
   the boundary stays as it was, even if new evidence contradicts it, and the command tells you so.
   Run it without filters to check everything.

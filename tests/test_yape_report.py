@@ -283,3 +283,66 @@ def test_report_resource_limits_reject_before_storage(tmp_path: Path, case: str)
                     archive.writestr(f"extra-{i}", b"")
     assert _import(path, db) == (1, "Import rejected: yape_report_limit")
     assert not db.exists()
+
+
+def test_overlapping_report_rejects_all_rows_and_preserves_replay(tmp_path: Path) -> None:
+    db = tmp_path / "lab.sqlite3"
+    original = [HEADER, ROWS[0], ROWS[0]]
+    assert _import(_report(tmp_path, original), db)[0] == 0
+    database = Database(db)
+    before = read_statements(database), read_transactions(database)
+    assert len(before[1]) == 2
+    same = [*ROWS[0]]
+    same[1:5] = ["Otro", "Tienda", "25.10", "changed"]
+    second = _report(tmp_path, [HEADER, ROWS[-1], ROWS[1], same])
+    result = RUNNER.invoke(cli_app, ["import-yape-report", str(second), "--db", str(db)])
+    assert (result.exit_code, result.stdout, result.stderr) == (
+        1,
+        "Import rejected: yape_report_overlap row 6\n",
+        "",
+    )
+    assert before == (read_statements(database), read_transactions(database))
+    code, output = _import(_report(tmp_path, original, title="again"), db)
+    assert code == 0 and "replayed (no-op)" in output
+    assert before == (read_statements(database), read_transactions(database))
+
+
+def test_csv_keeps_its_own_duplicate_policy_after_a_yape_report(tmp_path: Path) -> None:
+    db = tmp_path / "lab.sqlite3"
+    assert _import(_report(tmp_path, [HEADER, ROWS[0]]), db)[0] == 0
+    path = tmp_path / "yape-report.xlsx"
+    path.write_text(
+        "date,amount,currency,provider,timestamp\n2026-05-15,25.1,PEN,yape,2026-05-15T01:32:07Z\n",
+        encoding="utf-8",
+    )
+    result = RUNNER.invoke(cli_app, ["import-csv", str(path), "--db", str(db)])
+    assert result.exit_code == 0 and "1 row(s)" in result.stdout and not result.stderr
+    assert len(read_transactions(Database(db))) == 2
+
+
+def test_csv_named_like_a_report_does_not_block_an_xlsx(tmp_path: Path) -> None:
+    db = tmp_path / "lab.sqlite3"
+    path = tmp_path / "yape-report.xlsx"
+    path.write_text(
+        "date,amount,currency,provider,timestamp\n2026-05-15,25.1,PEN,yape,2026-05-15T01:32:07Z\n",
+        encoding="utf-8",
+    )
+    assert RUNNER.invoke(cli_app, ["import-csv", str(path), "--db", str(db)]).exit_code == 0
+    assert _import(_report(tmp_path, [HEADER, ROWS[0], ROWS[-1]]), db)[0] == 0
+    assert len(read_transactions(Database(db))) == 3
+
+
+def test_legacy_report_survives_upgrade_and_still_blocks_overlap(tmp_path: Path) -> None:
+    db = tmp_path / "lab.sqlite3"
+    original = [HEADER, ROWS[0]]
+    assert _import(_report(tmp_path, original), db)[0] == 0
+    database = Database(db)
+    before = read_statements(database), read_transactions(database)
+    # Recreate the pre-release schema before the first upgraded CLI invocation.
+    with database.transaction() as connection:
+        connection.execute("ALTER TABLE statements DROP COLUMN source_kind")
+    assert _import(_report(tmp_path, [HEADER, ROWS[-1], ROWS[0]]), db) == (
+        1, "Import rejected: yape_report_overlap row 5"
+    )
+    assert _import(_report(tmp_path, original), db)[0] == 0
+    assert (read_statements(database), read_transactions(database)) == before

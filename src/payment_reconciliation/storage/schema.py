@@ -52,7 +52,8 @@ CREATE TABLE statements (
     filename       TEXT NOT NULL,
     provider       TEXT CHECK (provider IS NULL OR provider IN ('yape', 'plin')),
     row_count      INTEGER NOT NULL CHECK (row_count >= 0),
-    imported_at    TEXT NOT NULL
+    imported_at    TEXT NOT NULL,
+    source_kind    TEXT CHECK (source_kind IN ('csv', 'yape_report'))
 );
 
 CREATE TABLE transactions (

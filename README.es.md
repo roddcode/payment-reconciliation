@@ -166,8 +166,9 @@ En PowerShell, define el token con `$env:PAYRECON_WEBHOOK_TOKEN = "reemplaza-con
   Un archivo que mezcla ambas cosas se rechaza.
 - Límites de Excel: 4 MiB en disco, 16 MiB descomprimidos declarados, 256 entradas ZIP y 10,000 filas por 64 columnas en la primera hoja.
 - `import-yape-report` conserva solo los pagos que recibiste. No guarda nombres, mensajes ni tu número
-  de teléfono. Importa períodos que no se superpongan: el mismo pago en dos reportes distintos cuenta
-  dos veces.
+  de teléfono. Reimportar el mismo reporte convertido no suma nada. Si otro reporte repite monto
+  y segundo, `yape_report_overlap` rechaza el archivo entero. Revisa la fila indicada y pide un
+  período sin superposición. La coincidencia no prueba que sea el mismo pago.
 - `reconcile` con un filtro reemplaza solo los resultados que están completamente adentro. Un
   resultado que cruza el límite queda como estaba, aunque evidencia nueva lo contradiga, y el comando
   te lo avisa. Sin filtros, revisa todos los resultados.

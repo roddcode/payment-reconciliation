@@ -54,6 +54,7 @@ class YapeReport:
 
     csv_bytes: bytes
     skipped: int
+    source_rows: tuple[int, ...] = ()
 
 
 def convert_yape_report(raw_bytes: bytes) -> YapeReport:
@@ -111,6 +112,7 @@ def _convert_rows(rows: Iterator[tuple[object, ...]]) -> YapeReport:
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(["date", "amount", "currency", "provider", "timestamp"])
     skipped = 0
+    source_rows: list[int] = []
     for row_number, row in enumerate(rows, start=header_index + 2):
         if all(cell is None for cell in row):
             continue
@@ -120,13 +122,16 @@ def _convert_rows(rows: Iterator[tuple[object, ...]]) -> YapeReport:
             continue
         if movement != _RECEIVED:
             raise CsvStatementError("yape_report_type", row_number)
+        source_rows.append(row_number)
         amount = _amount(row[columns[_AMOUNT]], row_number)
         paid_at = _instant(row[columns[_DATE]], row_number)
         # Notifications are dated in UTC, so both sides must use the same calendar.
         writer.writerow(
             [f"{paid_at:%Y-%m-%d}", amount, "PEN", "yape", f"{paid_at:%Y-%m-%dT%H:%M:%SZ}"]
         )
-    return YapeReport(csv_bytes=output.getvalue().encode("utf-8"), skipped=skipped)
+    return YapeReport(
+        csv_bytes=output.getvalue().encode("utf-8"), skipped=skipped, source_rows=tuple(source_rows)
+    )
 
 
 def _find_header(rows: Iterator[tuple[object, ...]]) -> tuple[int, dict[str, int]]:

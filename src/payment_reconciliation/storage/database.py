@@ -167,6 +167,13 @@ class Database:
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'webhook_stats'"
             ).fetchone()
             if existing is not None:
+                # NULL means legacy provenance. Never rewrite historical statements.
+                columns = connection.execute("PRAGMA table_info(statements)")
+                if not any(row[1] == "source_kind" for row in columns):
+                    connection.execute(
+                        "ALTER TABLE statements ADD COLUMN source_kind TEXT"
+                        " CHECK (source_kind IN ('csv', 'yape_report'))"
+                    )
                 return
             for statement in schema_statements():
                 connection.execute(statement)
@@ -439,7 +446,39 @@ class StatementImportResult:
     replayed: bool
 
 
-def record_statement(database: Database, statement: StatementImport) -> StatementImportResult:
+class StatementOverlap(StorageError):
+    """The incoming row may already be in an earlier report."""
+
+    def __init__(self, row_number: int) -> None:
+        self.row_number = row_number
+        super().__init__("statement_overlap")
+
+
+def _reject_report_overlap(connection: sqlite3.Connection, statement: StatementImport) -> None:
+    # Index the bounded incoming report, not the entire payment history. Keep the
+    # first row number for each key without removing identical legitimate rows.
+    incoming: dict[tuple[int, str, str], int] = {}
+    for txn in statement.transactions:
+        if txn.source_timestamp is not None:
+            key = (txn.money.amount_minor, txn.money.currency, format_utc(txn.source_timestamp))
+            incoming.setdefault(key, txn.row_number)
+    if not incoming or statement.provider is None:
+        return
+    prior = connection.execute(
+        "SELECT t.amount_minor, t.currency, t.source_timestamp FROM transactions AS t"
+        " JOIN statements AS s ON t.statement_id = s.statement_id"
+        " WHERE s.provider = ? AND t.source_timestamp IS NOT NULL"
+        " AND (s.source_kind = 'yape_report' OR (s.source_kind IS NULL AND s.filename = ?))",
+        (statement.provider.value, statement.filename),
+    )
+    first = min((incoming[key] for key in prior if key in incoming), default=None)
+    if first is not None:
+        raise StatementOverlap(first)
+
+
+def record_statement(
+    database: Database, statement: StatementImport, *, reject_overlap: bool = False
+) -> StatementImportResult:
     """Insert one statement and every row in a single ``BEGIN IMMEDIATE``.
 
     Importing the same exact file again returns the stored statement without
@@ -457,9 +496,11 @@ def record_statement(database: Database, statement: StatementImport) -> Statemen
                 row_count=cast("int", existing[1]),
                 replayed=True,
             )
+        if reject_overlap:
+            _reject_report_overlap(connection, statement)
         connection.execute(
             "INSERT INTO statements (statement_id, content_sha256, filename, provider,"
-            " row_count, imported_at) VALUES (?, ?, ?, ?, ?, ?)",
+            " row_count, imported_at, source_kind) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 statement.statement_id,
                 statement.content_sha256,
@@ -467,6 +508,7 @@ def record_statement(database: Database, statement: StatementImport) -> Statemen
                 None if statement.provider is None else statement.provider.value,
                 len(statement.transactions),
                 format_utc(statement.imported_at),
+                "yape_report" if reject_overlap else "csv",
             ),
         )
         connection.executemany(

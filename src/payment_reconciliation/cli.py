@@ -301,7 +301,7 @@ def import_yape_report_cmd(
     ],
     db: Annotated[Path, typer.Option("--db", help="SQLite database path.")] = DEFAULT_DB,
 ) -> None:
-    """Import received Yape payments (4 MiB max), without names or messages."""
+    """Import received Yape payments (4 MiB max). Reject overlapping reports."""
     if not report_path.is_file():
         _console.print(f"[red]File not found:[/red] {report_path}")
         raise typer.Exit(code=2)
@@ -314,15 +314,22 @@ def import_yape_report_cmd(
     except CsvStatementError as exc:
         _console.print(f"[red]Import rejected:[/red] {exc}")
         raise typer.Exit(code=1) from None
-    _import_statement(db, filename=YAPE_REPORT_FILENAME, raw_bytes=report.csv_bytes)
+    _import_statement(
+        db, filename=YAPE_REPORT_FILENAME, raw_bytes=report.csv_bytes,
+        report_rows=report.source_rows,
+    )
     _console.print(f"Skipped {report.skipped} payment(s) you sent or withdrew.")
 
 
-def _import_statement(db: Path, *, filename: str, raw_bytes: bytes) -> None:
+def _import_statement(
+    db: Path, *, filename: str, raw_bytes: bytes, report_rows: tuple[int, ...] | None = None
+) -> None:
     database = Database(db)
     database.initialize()
     try:
-        result = import_statement(database, filename=filename, raw_bytes=raw_bytes)
+        result = import_statement(
+            database, filename=filename, raw_bytes=raw_bytes, report_rows=report_rows
+        )
     except CsvStatementError as exc:
         _console.print(f"[red]Import rejected:[/red] {exc}")
         raise typer.Exit(code=1) from None

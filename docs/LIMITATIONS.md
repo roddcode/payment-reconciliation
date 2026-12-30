@@ -27,8 +27,11 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
 - **Workbook limits:** 4 MiB on disk, 16 MiB of declared uncompressed data, 256 ZIP entries, and 10,000 rows by 64 columns on the first worksheet. These are input limits, not a process memory guarantee. Import only trusted reports.
 - **The Yape report format is unofficial:** Yape publishes no specification. `import-yape-report`
   follows the columns seen in public copies from 2024 and 2025, assumes Peruvian time, and rejects any
-  other layout. The report has no operation number. Two reports whose periods overlap repeat their
-  common payments, because statement rows are never deduplicated by content.
+  other layout. The report has no operation number. A repeated amount in the same second blocks a different report,
+  even if both payments were legitimate. Changed times or amounts can evade this check. Identical
+  rows within one file remain distinct. CSV imports do not participate, so do not mix sources for
+  the same payments. Legacy Yape CSVs named `yape-report.xlsx` cannot be distinguished from old
+  reports and can block new reports. Back up the database before upgrading.
 - **PEN only at domain boundary:** `Money` enforces `PEN` (integer minor units, strictly positive,
   no rounding) in v0.1. There is no currency conversion.
 
