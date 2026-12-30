@@ -5,6 +5,7 @@ Commands:
   SQLite + FastAPI backend and serve the live HTML dashboard.
 - ``serve``: start the authenticated webhook and live HTML dashboard server.
 - ``import-csv``: atomically and idempotently import an independent CSV statement.
+- ``review-candidates``: list suggestions without confirming payments.
 - ``import-yape-report``: import the payments received in the spreadsheet Yape emails.
 - ``reconcile``: run deterministic reconciliation over SQLite evidence.
 - ``export``: export reconciliation outcomes and counters as JSON or CSV.
@@ -41,6 +42,7 @@ from .ingestion import (
     validate_envelope,
 )
 from .reconciliation import ReconciliationConfig, reconcile_database
+from .review_candidates import review_candidates
 from .storage import Database
 
 DEFAULT_DB: Final = Path("payment_reconciliation.sqlite3")
@@ -395,6 +397,26 @@ def reconcile(
             " Run reconcile without filters to include new evidence.",
             soft_wrap=True,
         )
+
+
+@app.command("review-candidates")
+def review_candidates_cmd(
+    db: Annotated[Path, typer.Option("--db", help="SQLite database path.")] = DEFAULT_DB,
+) -> None:
+    """List unique 15-minute suggestions after reconcile, without confirming payments."""
+    found = False
+    for obs, txn in review_candidates(_existing_database(db)):
+        found = True
+        amount = obs.money.amount_minor
+        assert txn.source_timestamp is not None
+        typer.echo(
+            f"Candidate for review (not confirmed): {obs.provider.value} "
+            f"{obs.money.currency} {amount // 100}.{amount % 100:02d}\n"
+            f"Notification: {obs.observed_at.isoformat()} {obs.observation_id}\n"
+            f"Statement: {txn.source_timestamp.isoformat()} {txn.transaction_id}"
+        )
+    if not found:
+        typer.echo("No candidates for review.")
 
 
 @app.command()

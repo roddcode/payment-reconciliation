@@ -127,8 +127,9 @@ En la misma tienda, sin referencias y con la hora en cada fila del extracto:
 
 Aquí este proyecto no confirma nada. Igual encuentra grupos cuyos totales cuadran, pero deja muchos
 avisos sin resolver. Aceptar al único candidato dentro de 15 minutos resolvería la mayoría de los pagos, y 12 de sus
-16 errores confirmarían un pago que no está en el extracto. El motor no lo hace: es una coincidencia
-probable y necesitaría su propia etiqueta.
+16 errores confirmarían un pago que no está en el extracto. Después de conciliar, `review-candidates` muestra un grupo más
+reducido para revisión manual: un aviso y una fila con hora, ambos sin referencia y sin otra opción
+en 15 minutos. Estas sugerencias no cambian los resultados ni los totales confirmados.
 
 ```bash
 uv run python benchmarks/evidence_simulator.py
@@ -149,6 +150,9 @@ uv run payment-reconciliation import-yape-report ReporteTransacciones.xlsx --db 
 
 # 3. Concilia, opcionalmente por proveedor o rango de fechas
 uv run payment-reconciliation reconcile --db payments.sqlite3 --provider yape --date-from 2026-05-01 --date-to 2026-05-31
+
+# Consulta los candidatos para revisar por separado (opcional)
+uv run payment-reconciliation review-candidates --db payments.sqlite3
 
 # 4. Exporta los resultados como JSON o CSV
 uv run payment-reconciliation export --db payments.sqlite3 --format json --output outcomes.json

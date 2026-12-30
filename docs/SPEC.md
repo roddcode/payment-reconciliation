@@ -421,6 +421,15 @@ rejected whole.
 | Identity | the hash of the converted CSV, so the same period downloaded twice is a no-op |
 | Rejection | `yape_report_unreadable`, `yape_report_header`, `yape_report_type`, `yape_report_amount`, or `yape_report_date`, with the spreadsheet row; no database is created |
 
+### 6.2 Review suggestions
+
+`review-candidates` reads stored `AGGREGATE_AMBIGUOUS` groups with reason `AGGREGATE_TOTALS_MATCH`
+after reconciliation. It prints the amount, provider, UTC times and member IDs for a single notification
+and a single timed row with no references, equal money, the same known provider and calendar date,
+and timestamps at most 15 minutes apart. Each must have only one counterpart in that window across
+current evidence. A same-day row of equal value with unknown provider or missing time in scope
+prevents a suggestion. The command does not assign members or change outcomes, totals or exports.
+
 ## 7. SQLite schema
 
 One database file. Every connection applies:
@@ -860,7 +869,7 @@ Reading the table:
 | `payment_reconciliation.ingestion` | available now; strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, and the atomic CSV statement importer |
 | `payment_reconciliation.reconciliation` | available now; private `_tieout` adapter (`tieout_adapter.py`), six-phase cohort classifier, normative S1–S8 outcomes, and atomic SQLite replacement |
 | `payment_reconciliation.api` | available now; authenticated webhook (`POST /webhooks/android-message487`), live HTML dashboard (`GET /`), and JSON endpoints (`/api/summary`, `/api/outcomes`, `/health`) |
-| `payment-reconciliation` console script | available now (`payment_reconciliation.cli:main`): `demo`, `serve`, `import-csv`, `import-yape-report`, `reconcile`, `export` |
+| `payment-reconciliation` console script | available now (`payment_reconciliation.cli:main`): `demo`, `serve`, `import-csv`, `import-yape-report`, `reconcile`, `review-candidates`, `export` |
 | `docs/SPEC.md` | this file |
 
 CLI safety rules:
@@ -983,7 +992,7 @@ Required response for the collector to consider the delivery delivered:
 | Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | present: strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, idempotent CSV importer |
 | Reconciliation (adapter, cohort phases, classifier) | `src/payment_reconciliation/reconciliation/` | present: private `_tieout` adapter, six-phase cohort classifier, four-way outcomes, and atomic SQLite persistence |
 | API and dashboard | `src/payment_reconciliation/api/` | present: authenticated webhook, JSON summary/outcomes API, and server-rendered live HTML dashboard |
-| CLI, examples, architecture/limits docs | `src/payment_reconciliation/cli.py`, `examples/`, `docs/` | present: Typer CLI (`demo`, `serve`, `import-csv`, `import-yape-report`, `reconcile`, `export`), AndroidMessage487 guide, architecture, limitations, and bilingual READMEs |
+| CLI, examples, architecture/limits docs | `src/payment_reconciliation/cli.py`, `examples/`, `docs/` | present: Typer CLI (`demo`, `serve`, `import-csv`, `import-yape-report`, `reconcile`, `review-candidates`, `export`), AndroidMessage487 guide, architecture, limitations, and bilingual READMEs |
 
 ## 13. Verification and attribution
 

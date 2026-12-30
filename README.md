@@ -124,8 +124,9 @@ shop, with no references but a time on every statement row:
 
 Here this project confirms nothing. It still finds groups whose totals balance, but leaves many
 notifications unresolved. Accepting the only candidate within 15 minutes would resolve most payments, and 12
-of its 16 errors would confirm a payment that is not in the statement. The engine does not do it: that
-is a probable match, and it would need its own label.
+of its 16 errors would confirm a payment that is not in the statement. After reconciliation, `review-candidates` shows a narrower set for human
+review: ambiguous groups with one notification and one timed row, neither with a reference. Each must
+be the other's only option within 15 minutes. Suggestions never change outcomes or confirmed totals.
 
 ```bash
 uv run python benchmarks/evidence_simulator.py
@@ -146,6 +147,9 @@ uv run payment-reconciliation import-yape-report ReporteTransacciones.xlsx --db 
 
 # 3. Reconcile, optionally for one provider or date range
 uv run payment-reconciliation reconcile --db payments.sqlite3 --provider yape --date-from 2026-05-01 --date-to 2026-05-31
+
+# Review suggestions separately (optional)
+uv run payment-reconciliation review-candidates --db payments.sqlite3
 
 # 4. Export the results as JSON or CSV
 uv run payment-reconciliation export --db payments.sqlite3 --format json --output outcomes.json
