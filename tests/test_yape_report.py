@@ -18,6 +18,8 @@ from typer.testing import CliRunner
 
 from payment_reconciliation.cli import app as cli_app
 from payment_reconciliation.domain import Provider
+from payment_reconciliation.ingestion import WebhookIngestor, validate_envelope
+from payment_reconciliation.reconciliation import reconcile_database
 from payment_reconciliation.storage import (
     Database,
     read_scoped_transactions,
@@ -180,3 +182,29 @@ def test_unreadable_report_is_a_controlled_error(
     with patch(target, side_effect=error):
         assert _import(path, db) == (1, "Import rejected: yape_report_unreadable")
     assert not db.exists()
+
+
+def test_report_and_notification_two_seconds_apart_do_not_prove_identity(tmp_path: Path) -> None:
+    db = tmp_path / "lab.sqlite3"
+    code, _ = _import(_report(tmp_path, [HEADER, ROWS[0]]), db)
+    assert code == 0
+    database = Database(db)
+    envelope = validate_envelope(
+        {
+            "schema_version": 1,
+            "event_id": "e1",
+            "device_id": "d",
+            "device_code": "c",
+            "message_type": "notification",
+            "occurred_at": "2026-05-15T01:32:09Z",
+            "source": "com.bcp.innovacxion.yapeapp",
+            "source_name": "Yape",
+            "text": "Persona Uno te envió un pago por S/ 25.10. El cód. de seguridad es: 000",
+        }
+    )
+    WebhookIngestor(database).ingest(envelope)
+
+    (outcome,) = reconcile_database(database).outcomes
+    assert outcome.outcome_class.value == "AGGREGATE_AMBIGUOUS"
+    assert outcome.reason_code.value == "AGGREGATE_TOTALS_MATCH"
+    assert len(outcome.observation_ids) == len(outcome.transaction_ids) == 1
