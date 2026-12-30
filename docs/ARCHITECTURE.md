@@ -53,6 +53,8 @@ since reconciliation. Only the `review-candidates` command displays these sugges
 
 ## Command safety and statement scope
 
+The Yape reader caps input at 4 MiB on disk, 16 MiB of declared uncompressed data, 256 ZIP entries, and 10,000 rows by 64 columns on the first worksheet. It checks ZIP metadata before opening the workbook in read-only mode and checks streamed rows independently of declared dimensions.
+
 - **Exclusive demo database creation:** `demo --db` claims an explicit SQLite path with exclusive
   creation and refuses an existing path with exit code `2` without touching its schema, rows, or
   counters. Omitting `--db` keeps the fresh temporary database path.

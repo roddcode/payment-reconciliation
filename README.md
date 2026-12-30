@@ -161,6 +161,7 @@ In PowerShell, set the token with `$env:PAYRECON_WEBHOOK_TOKEN = "replace-with-a
   notifications to the webhook.
 - A statement belongs to one provider: name it on every row or leave it blank on every row. A file
   that mixes both is rejected.
+- Yape workbook limits: 4 MiB on disk, 16 MiB of declared uncompressed data, 256 ZIP entries, and 10,000 rows by 64 columns on the first worksheet.
 - `import-yape-report` keeps only the payments you received. Names, messages and your phone number are
   not stored. Import periods that do not overlap: the same payment in two different reports counts
   twice.

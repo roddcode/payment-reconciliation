@@ -41,6 +41,7 @@ from .ingestion import (
     import_statement,
     validate_envelope,
 )
+from .ingestion.yape_report import MAX_REPORT_BYTES
 from .reconciliation import ReconciliationConfig, reconcile_database
 from .review_candidates import review_candidates
 from .storage import Database
@@ -300,12 +301,13 @@ def import_yape_report_cmd(
     ],
     db: Annotated[Path, typer.Option("--db", help="SQLite database path.")] = DEFAULT_DB,
 ) -> None:
-    """Import the payments received in a Yape report, without names or messages."""
+    """Import received Yape payments (4 MiB max), without names or messages."""
     if not report_path.is_file():
         _console.print(f"[red]File not found:[/red] {report_path}")
         raise typer.Exit(code=2)
     try:
-        report = convert_yape_report(report_path.read_bytes())
+        with report_path.open("rb") as stream:
+            report = convert_yape_report(stream.read(MAX_REPORT_BYTES + 1))
     except OSError:
         _console.print("[red]Import rejected:[/red] yape_report_unreadable")
         raise typer.Exit(code=1) from None
