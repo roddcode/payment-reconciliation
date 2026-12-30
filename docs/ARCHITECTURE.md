@@ -51,6 +51,10 @@ The four domain identities never collapse into one another:
 snapshot. Sorted timestamp indexes check both sides for competitors, including evidence received
 since reconciliation. Only the `review-candidates` command displays these suggestions.
 
+The simulator reads the same `review_candidates` generator as the CLI before closing each
+synthetic database. Only the simulator sees the original payment IDs. It compares those IDs per
+suggestion and pools counts across seeds before dividing correct suggestions by all suggestions.
+
 ## Command safety and statement scope
 
 Initialization adds nullable `statements.source_kind` to pre-release databases in one transaction.

@@ -426,6 +426,10 @@ rejected whole.
 
 ### 6.2 Review suggestions
 
+The simulator counts a suggestion as correct only if both members came from the same simulated
+payment. Precision is correct suggestions divided by all suggestions, or `n/a` for an empty queue.
+A wrong suggestion without money means the notification's payment was absent from the statement.
+
 `review-candidates` reads stored `AGGREGATE_AMBIGUOUS` groups with reason `AGGREGATE_TOTALS_MATCH`
 after reconciliation. It prints the amount, provider, UTC times and member IDs for a single notification
 and a single timed row with no references, equal money, the same known provider and calendar date,

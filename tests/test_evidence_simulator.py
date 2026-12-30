@@ -154,3 +154,29 @@ def test_only_candidate_is_misled_when_both_other_halves_are_lost() -> None:
     guessed = score(truth, world, only_candidate(world.observations, world.transactions))
     assert (guessed.wrong, guessed.without_money) == (1, 1)
     assert score(truth, world, world.engine_pairs).wrong == 0
+
+
+def test_review_queue_counts_suggestions_not_confirmations() -> None:
+    payments = [Payment(2500, 0, 600)]
+    world = observe(payments, order_seed=0)
+    assert world.engine_pairs == ()
+    assert len(world.review_pairs) == 1
+    assert world.review_score(payments).right == 1
+    assert world.review_score(payments).precision == "100.00%"
+
+
+def test_review_queue_exposes_a_false_suggestion_with_no_statement_money() -> None:
+    payments = [Payment(2500, 0, 600, in_statement=False), Payment(2500, 0, 601, notifications=0)]
+    world = observe(payments, order_seed=0)
+    assert world.engine_pairs == ()
+    result = world.review_score(payments)
+    assert (result.right, result.wrong, result.without_money) == (0, 1, 1)
+    assert result.precision == "0.00%"
+
+
+def test_review_queue_has_no_precision_without_suggestions() -> None:
+    payments = [Payment(2500, 0, 600, reference="OP-12345")]
+    world = observe(payments, order_seed=0)
+    assert len(world.engine_pairs) == 1
+    assert world.review_pairs == ()
+    assert world.review_score(payments).precision == "n/a"

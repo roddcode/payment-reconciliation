@@ -125,11 +125,28 @@ En la misma tienda, sin referencias y con la hora en cada fila del extracto:
 | Único candidato por monto y hora | 2,346 | 16 | 906 |
 | `payment-reconciliation` | 0 | 0 | 3,252 |
 
-Aquí este proyecto no confirma nada. Igual encuentra grupos cuyos totales cuadran, pero deja muchos
-avisos sin resolver. Aceptar al único candidato dentro de 15 minutos resolvería la mayoría de los pagos, y 12 de sus
-16 errores confirmarían un pago que no está en el extracto. Después de conciliar, `review-candidates` muestra un grupo más
-reducido para revisión manual: un aviso y una fila con hora, ambos sin referencia y sin otra opción
-en 15 minutos. Estas sugerencias no cambian los resultados ni los totales confirmados.
+La tercera fila tiene cero errores porque el motor no confirma nada sin referencia.
+La segunda acepta una pareja única por monto y hora. De sus 16 confirmaciones equivocadas,
+12 corresponden a pagos ausentes del extracto.
+
+### ¿Qué revisaría una persona?
+
+Después de conciliar, `review-candidates` solo muestra grupos ambiguos con un aviso y una fila con
+hora, ambos sin referencia y sin otra opción en 15 minutos. Las sugerencias no cambian el total
+confirmado.
+
+Dos clientes pagan S/ 25.00 con un minuto de diferencia. El primer pago no figura en el extracto
+y el segundo aviso nunca llega. Quedan un aviso y una fila que parecen encajar, pero pertenecen
+a pagos distintos. [Prueba este caso](tests/test_evidence_simulator.py):
+
+```bash
+uv run pytest -q tests/test_evidence_simulator.py -k review_queue
+```
+
+En el escenario sin referencias, **639 de 645 sugerencias** unieron datos del mismo pago
+(99.07% de precisión). Seis fueron incorrectas. En cuatro de esas seis, el pago notificado no figuraba
+en el extracto. Los otros tres escenarios no generaron sugerencias. Esta cifra mide las parejas
+sugeridas, no la cobertura de los 4,000 pagos ni las decisiones de una tienda. Reproduce los cuatro escenarios:
 
 ```bash
 uv run python benchmarks/evidence_simulator.py
