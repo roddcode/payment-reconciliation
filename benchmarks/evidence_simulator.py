@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import random
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import astuple, dataclass
 from datetime import UTC, datetime, timedelta
@@ -31,7 +32,12 @@ from payment_reconciliation.domain import (
     new_source_event_id,
 )
 from payment_reconciliation.ingestion import WebhookIngestor, import_statement, validate_envelope
-from payment_reconciliation.reconciliation import OutcomeClass, reconcile_database
+from payment_reconciliation.reconciliation import (
+    OutcomeClass,
+    ReconciliationConfig,
+    reconcile_database,
+)
+from payment_reconciliation.reconciliation.engine import is_time_compatible
 from payment_reconciliation.storage import Database, read_observations, read_transactions
 
 DEVICE = "simulated-device"
@@ -146,9 +152,12 @@ def observe(payments: Sequence[Payment], *, order_seed: int) -> World:
 
 def _message(payment: Payment, event_id: str, copy: int) -> dict[str, object]:
     captured = payment.paid_at + timedelta(minutes=payment.delay_minutes + copy)
-    text = f"Cliente S***o te envió un pago por S/ {_money(payment)}"
     if payment.reference is not None and payment.reference_notified:
+        text = f"Cliente S***o te envió un pago por S/ {_money(payment)}"
         text += f"\nNro. de operación: {payment.reference}"
+    else:  # the message other projects report from real phones: no operation number
+        text = f"Cliente Sim* te envió un pago por S/ {_money(payment)}."
+        text += " El cód. de seguridad es: 000"
     return {
         "schema_version": 1,
         "event_id": event_id,
@@ -251,6 +260,23 @@ def reference_then_amount_and_date(
     return pairs + amount_and_date(rest, list(unused.values()))
 
 
+def only_candidate(
+    observations: Sequence[NotificationObservation],
+    transactions: Sequence[FinancialTransaction],
+) -> list[Pair]:
+    """Pair only when amount and time leave one possible partner on both sides."""
+    window = ReconciliationConfig().intraday_window
+    pairs = [
+        (item.observation_id, row.transaction_id)
+        for item in observations
+        for row in transactions
+        if row.money == item.money and is_time_compatible(item, row, window)
+    ]
+    items = Counter(item for item, _ in pairs)
+    rows = Counter(row for _, row in pairs)
+    return [(item, row) for item, row in pairs if items[item] == rows[row] == 1]
+
+
 # --- scenarios ---------------------------------------------------------------
 
 
@@ -266,12 +292,14 @@ class Scenario:
     not_in_statement: float
     reference_absent: float  # on each side separately
     reference_reused: float = 0.0
+    time_known: float = 0.5  # statement rows that carry a time and not only a date
 
 
 SCENARIOS = (
     Scenario("mild", 0.01, 0.01, 0.10, 0.02, 0.01, 0.05),
     Scenario("rough", 0.10, 0.05, 0.30, 0.10, 0.10, 0.30),
     Scenario("rough, reused references", 0.10, 0.05, 0.30, 0.10, 0.10, 0.30, 0.05),
+    Scenario("rough, no references", 0.10, 0.05, 0.30, 0.10, 0.10, 1.0, time_known=1.0),
 )
 PRICES_MINOR = (500, 800, 1000, 1200, 1500, 2000, 2500, 5000)
 DAYS = 5
@@ -301,7 +329,7 @@ def draw_payments(scenario: Scenario, *, seed: int) -> list[Payment]:
                 in_statement=rng.random() >= scenario.not_in_statement,
                 reference_notified=rng.random() >= scenario.reference_absent,
                 reference_in_statement=rng.random() >= scenario.reference_absent,
-                time_in_statement=rng.random() < 0.5,
+                time_in_statement=rng.random() < scenario.time_known,
             )
         )
     return payments
@@ -313,6 +341,7 @@ Method = Callable[
 GUESSES: dict[str, Method] = {
     "amount + date": amount_and_date,
     "reference, then amount + date": reference_then_amount_and_date,
+    "only candidate by amount + time": only_candidate,
 }
 
 

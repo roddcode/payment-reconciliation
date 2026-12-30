@@ -111,6 +111,22 @@ comparison and not as a prediction for a real shop. Zero is also not a guarantee
 a reference and the evidence that would reveal it is lost, the project can be wrong, as it was twice in
 the third scenario. See [Limitations](docs/LIMITATIONS.md).
 
+### When the message has no reference
+
+Other public projects report that real Yape and Plin messages carry no operation number. In the same
+shop, with no references but a time on every statement row:
+
+| Method | Right | Wrong payment confirmed | Not confirmed |
+|---|---:|---:|---:|
+| Amount and date | 2,208 | 1,128 | 1,044 |
+| Only candidate by amount and time | 2,346 | 16 | 906 |
+| `payment-reconciliation` | 0 | 0 | 3,252 |
+
+Here this project confirms nothing. It still finds groups whose totals balance, but leaves many
+notifications unresolved. Accepting the only candidate within 15 minutes would resolve most payments, and 12
+of its 16 errors would confirm a payment that is not in the statement. The engine does not do it: that
+is a probable match, and it would need its own label.
+
 ```bash
 uv run python benchmarks/evidence_simulator.py
 ```
@@ -182,7 +198,7 @@ harmless, and keeping them separate from financial evidence until a statement su
 | Area | Current state |
 | --- | --- |
 | Android | Tested from an [Android 15 emulator](examples/android-message487/README.md#run-the-whole-path-on-an-emulator) with synthetic messages, not with a physical phone or real Yape notifications. Android 15 can hide texts that contain codes |
-| Wallets | One synthetic Yape format (`yape/v1`). Plin and unknown formats are rejected. The real Yape message reportedly has no operation number, so it could not be confirmed individually |
+| Wallets | Three message formats: a synthetic one (`yape/v1`), and the Yape and Plin (BBVA) messages other projects report. The reported ones have no reference and we have not verified them on a phone |
 | Currency | PEN only |
 | Scale | One machine and one SQLite file. No accounts or multi-tenant use |
 | Data | Every fixture, test and demo is synthetic |

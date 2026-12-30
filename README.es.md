@@ -114,6 +114,22 @@ si el banco repite una referencia y se pierde la evidencia que lo mostraría, el
 equivocarse, como ocurrió dos veces en el tercer escenario. Consulta las
 [limitaciones](docs/LIMITATIONS.md).
 
+### Cuando el mensaje no trae referencia
+
+Otros proyectos públicos reportan que los mensajes reales de Yape y Plin no traen número de operación.
+En la misma tienda, sin referencias y con la hora en cada fila del extracto:
+
+| Forma de emparejar | Correctos | Pago equivocado confirmado | Sin confirmar |
+|---|---:|---:|---:|
+| Monto y fecha | 2,208 | 1,128 | 1,044 |
+| Único candidato por monto y hora | 2,346 | 16 | 906 |
+| `payment-reconciliation` | 0 | 0 | 3,252 |
+
+Aquí este proyecto no confirma nada. Igual encuentra grupos cuyos totales cuadran, pero deja muchos
+avisos sin resolver. Aceptar al único candidato dentro de 15 minutos resolvería la mayoría de los pagos, y 12 de sus
+16 errores confirmarían un pago que no está en el extracto. El motor no lo hace: es una coincidencia
+probable y necesitaría su propia etiqueta.
+
 ```bash
 uv run python benchmarks/evidence_simulator.py
 ```
@@ -187,7 +203,7 @@ estado de cuenta las respalde.
 | Área | Estado actual |
 | --- | --- |
 | Android | Probado desde un [emulador con Android 15](examples/android-message487/README.md#run-the-whole-path-on-an-emulator) y mensajes sintéticos, no con un teléfono físico ni con notificaciones reales de Yape. Android 15 puede ocultar textos que contienen códigos |
-| Billeteras | Un formato sintético de Yape (`yape/v1`). Plin y los formatos desconocidos se rechazan. Según un tercero, el mensaje real de Yape no trae número de operación, así que no se podría confirmar uno por uno |
+| Billeteras | Tres formatos de mensaje: uno sintético (`yape/v1`), y los de Yape y Plin (BBVA) que reportan otros proyectos. Los reportados no traen referencia y no los verificamos en un teléfono |
 | Moneda | Solo PEN |
 | Escala | Una máquina y un archivo SQLite. Sin cuentas ni uso multiempresa |
 | Datos | Todos los fixtures, pruebas y demos son sintéticos |
