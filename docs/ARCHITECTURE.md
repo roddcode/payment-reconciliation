@@ -53,6 +53,12 @@ since reconciliation. Only the `review-candidates` command displays these sugges
 
 ## Command safety and statement scope
 
+Initialization adds nullable `statements.source_kind` to pre-release databases in one transaction.
+Old rows keep `NULL`; only legacy Yape statements with the fixed report filename are treated as
+reports. New imports record `csv` or `yape_report`. After the replay check and before inserting,
+`record_statement` compares incoming report amounts and UTC seconds to earlier reports under the
+same `BEGIN IMMEDIATE`. It indexes only incoming keys in memory and scans earlier report rows.
+
 The Yape reader caps input at 4 MiB on disk, 16 MiB of declared uncompressed data, 256 ZIP entries, and 10,000 rows by 64 columns on the first worksheet. It checks ZIP metadata before opening the workbook in read-only mode and checks streamed rows independently of declared dimensions.
 
 - **Exclusive demo database creation:** `demo --db` claims an explicit SQLite path with exclusive

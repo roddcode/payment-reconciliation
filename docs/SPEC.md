@@ -419,7 +419,9 @@ rejected whole.
 | Date | `dd/mm/yyyy hh:mm:ss` text or a date cell, read as Peruvian time (UTC-5) and stored in UTC, the calendar that notifications use |
 | Reference | none in the report, always `NULL` |
 | Not stored | names, messages, and the original file name, which contains a phone number; the statement is recorded as `yape-report.xlsx` |
-| Identity | the hash of the converted CSV, so the same period downloaded twice is a no-op |
+| Identity | the hash of the converted CSV; identical bytes replay before the overlap check, even across formats |
+| Overlap | a different report sharing a PEN amount and UTC second with a previous report fails atomically with `yape_report_overlap row N` (first conflicting worksheet row, exit 1). Equal rows within one file remain distinct. CSV behavior is unchanged. |
+| Provenance | new statements record `source_kind` (`csv` or `yape_report`). Initialization adds the nullable column to earlier databases. Only legacy Yape statements named `yape-report.xlsx` count as reports. Replays retain the original source. |
 | Rejection | `yape_report_unreadable`, `yape_report_header`, `yape_report_type`, `yape_report_amount`, or `yape_report_date`, with the spreadsheet row for type, amount and date errors; no database is created |
 
 ### 6.2 Review suggestions
@@ -496,7 +498,8 @@ CREATE TABLE statements (
     filename       TEXT NOT NULL,
     provider       TEXT CHECK (provider IS NULL OR provider IN ('yape', 'plin')),
     row_count      INTEGER NOT NULL CHECK (row_count >= 0),
-    imported_at    TEXT NOT NULL
+    imported_at    TEXT NOT NULL,
+    source_kind    TEXT CHECK (source_kind IN ('csv', 'yape_report'))
 );
 
 CREATE TABLE transactions (

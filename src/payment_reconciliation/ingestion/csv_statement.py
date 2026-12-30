@@ -47,6 +47,7 @@ from ..storage import (
     StatementImportResult,
     record_statement,
 )
+from ..storage.database import StatementOverlap
 
 _REQUIRED_COLUMNS: Final = ("date", "amount", "currency")
 _OPTIONAL_COLUMNS: Final = ("provider", "reference", "timestamp")
@@ -73,7 +74,8 @@ class _StatementRow:
 
 
 def import_statement(
-    database: Database, *, filename: str, raw_bytes: bytes
+    database: Database, *, filename: str, raw_bytes: bytes,
+    report_rows: tuple[int, ...] | None = None,
 ) -> StatementImportResult:
     """Parse one statement file and write it atomically, or replay it exactly."""
     if (
@@ -93,7 +95,14 @@ def import_statement(
         transactions=tuple(row.transaction for row in rows),
         imported_at=datetime.now(UTC),
     )
-    return record_statement(database, statement)
+    if report_rows is None:
+        return record_statement(database, statement)
+    if len(report_rows) != len(rows):
+        raise CsvStatementError("yape_report_unreadable")
+    try:
+        return record_statement(database, statement, reject_overlap=True)
+    except StatementOverlap as exc:
+        raise CsvStatementError("yape_report_overlap", report_rows[exc.row_number - 1]) from None
 
 
 def _parse_rows(raw_bytes: bytes, statement_id: str) -> tuple[_StatementRow, ...]:
