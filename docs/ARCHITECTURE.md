@@ -15,7 +15,7 @@ flowchart LR
     Recon --> Adapter["tieout_adapter.py\n(Date-only boundary)"]
     Adapter --> Tieout["_tieout/\nVendored tieout 0.1.0"]
     SQLite --> API["api/\nLive HTML Dashboard + JSON API"]
-    SQLite --> CLI["cli.py\ndemo · serve · import-csv · import-yape-report · reconcile · export"]
+    SQLite --> CLI["cli.py\ndemo · serve · import-csv · import-yape-report · reconcile · review-candidates · export"]
 ```
 
 ## Four distinct identities
@@ -46,6 +46,10 @@ The four domain identities never collapse into one another:
    partial assignments, or budget exhaustion become `UNMATCHED` / `SUBSET_EXHAUSTED`.
 6. **Unmatched:** Remaining observations become `NO_FINANCIAL_BACKING` or `NO_CANDIDATE_IN_WINDOW`;
    remaining statement rows become `NO_NOTIFICATION`.
+
+`review_candidates.py` reads observations, scoped statement rows and stored outcomes in one
+snapshot. Sorted timestamp indexes check both sides for competitors, including evidence received
+since reconciliation. Only the `review-candidates` command displays these suggestions.
 
 ## Command safety and statement scope
 

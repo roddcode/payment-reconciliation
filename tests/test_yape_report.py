@@ -184,7 +184,7 @@ def test_unreadable_report_is_a_controlled_error(
     assert not db.exists()
 
 
-def test_report_and_notification_two_seconds_apart_do_not_prove_identity(tmp_path: Path) -> None:
+def _paired_report(tmp_path: Path, instant: str = "2026-05-15T01:32:09Z") -> Database:
     db = tmp_path / "lab.sqlite3"
     code, _ = _import(_report(tmp_path, [HEADER, ROWS[0]]), db)
     assert code == 0
@@ -192,11 +192,11 @@ def test_report_and_notification_two_seconds_apart_do_not_prove_identity(tmp_pat
     envelope = validate_envelope(
         {
             "schema_version": 1,
-            "event_id": "e1",
+            "event_id": f"e-{instant[-3:-1]}",
             "device_id": "d",
             "device_code": "c",
             "message_type": "notification",
-            "occurred_at": "2026-05-15T01:32:09Z",
+            "occurred_at": instant,
             "source": "com.bcp.innovacxion.yapeapp",
             "source_name": "Yape",
             "text": "Persona Uno te envió un pago por S/ 25.10. El cód. de seguridad es: 000",
@@ -204,7 +204,55 @@ def test_report_and_notification_two_seconds_apart_do_not_prove_identity(tmp_pat
     )
     WebhookIngestor(database).ingest(envelope)
 
+    return database
+
+
+def test_report_and_notification_two_seconds_apart_do_not_prove_identity(tmp_path: Path) -> None:
+    database = _paired_report(tmp_path)
     (outcome,) = reconcile_database(database).outcomes
     assert outcome.outcome_class.value == "AGGREGATE_AMBIGUOUS"
     assert outcome.reason_code.value == "AGGREGATE_TOTALS_MATCH"
     assert len(outcome.observation_ids) == len(outcome.transaction_ids) == 1
+
+
+@pytest.mark.parametrize("seconds, eligible", [("07", True), ("08", False)])
+def test_review_is_separate_and_includes_the_fifteen_minute_boundary(
+    tmp_path: Path, seconds: str, eligible: bool
+) -> None:
+    db = tmp_path / "lab.sqlite3"
+    database = _paired_report(tmp_path, f"2026-05-15T01:47:{seconds}Z")
+    reconcile_database(database)
+    export = ["export", "--db", str(db)]
+    before = RUNNER.invoke(cli_app, export)
+    assert before.exit_code == 0
+    result = RUNNER.invoke(cli_app, ["review-candidates", "--db", str(db)])
+    assert result.exit_code == 0 and result.stderr == ""
+    if eligible:
+        assert result.stdout.startswith("Candidate for review (not confirmed): yape PEN 25.10\n")
+        assert "2026-05-15T01:32:07+00:00" in result.stdout
+        assert "2026-05-15T01:47:07+00:00" in result.stdout
+        assert "Persona" not in result.stdout
+    else:
+        assert result.stdout == "No candidates for review.\n"
+    after = RUNNER.invoke(cli_app, export)
+    assert after.exit_code == 0 and after.stdout == before.stdout
+
+
+@pytest.mark.parametrize("extra", ["notification", "statement"])
+def test_new_competitor_suppresses_a_stored_singleton(tmp_path: Path, extra: str) -> None:
+    db = tmp_path / "lab.sqlite3"
+    database = _paired_report(tmp_path)
+    reconcile_database(database)
+    initial = RUNNER.invoke(cli_app, ["review-candidates", "--db", str(db)])
+    assert initial.exit_code == 0 and "Candidate for review (not confirmed)" in initial.stdout
+    if extra == "statement":
+        row = [*ROWS[0][:-1], "14/05/2026 20:32:11"]
+        assert _import(_report(tmp_path, [HEADER, row]), db)[0] == 0
+    else:
+        _paired_report(tmp_path, "2026-05-15T01:32:12Z")
+    result = RUNNER.invoke(cli_app, ["review-candidates", "--db", str(db)])
+    assert (result.exit_code, result.stdout, result.stderr) == (
+        0,
+        "No candidates for review.\n",
+        "",
+    )

@@ -28,7 +28,7 @@ after printing the results.
 
 ## Module map
 
-- `src/payment_reconciliation/cli.py`: Typer CLI with `demo`, `serve`, `import-csv`, `import-yape-report`, `reconcile`, and `export`.
+- `src/payment_reconciliation/cli.py`: Typer CLI with `demo`, `serve`, `import-csv`, `import-yape-report`, `reconcile`, `review-candidates`, and `export`.
 - `src/payment_reconciliation/api/`: FastAPI webhook, dashboard JSON endpoints, and server-rendered HTML dashboard.
 - `src/payment_reconciliation/domain/`: money policy, UTC timestamps, identities, and evidence models.
 - `src/payment_reconciliation/parsers/`: versioned parser registry with the synthetic `yape/v1` and the reported, unverified `yape/v2` and `plin/bbva/v1`; anything else is rejected explicitly.
