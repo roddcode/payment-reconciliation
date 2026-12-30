@@ -5,7 +5,7 @@ needs an explicitly allowlisted emitter application (wire package plus validated
 display hint) *and* a matching versioned text grammar. A display label alone, a
 generic package, or the presence of an amount selects nothing. Plin is a payment
 channel hosted by several banking applications, so it has no universal format:
-the default registry supports no Plin emitter, the seam is proved with a
+the default registry supports it inside one bank only, the seam is proved with a
 test-only synthetic bank registration, and unsupported emitters are rejected
 explicitly and redacted.
 
@@ -251,7 +251,7 @@ def test_a_display_name_alone_or_generic_plin_never_selects_a_parser() -> None:
 
 
 def _parse_synthetic_bank_plin(text: str) -> ParseResult | None:
-    """Test-only grammar: production registers no Plin emitter format in v0.1."""
+    """Test-only grammar for a bank that production does not register."""
     prefix = "Banco Sintetico Plin: recibiste S/ "
     if not text.startswith(prefix):
         return None
@@ -327,6 +327,77 @@ def test_versioned_registry_prefers_the_newest_matching_version_and_falls_back()
         _parse(_fixture("yape", "v1", "amount-only.txt"), registry=registry)
     )
     assert older.parser_version == YAPE_PARSER_VERSION
+
+
+# --- formats reported by other projects ---------------------------------------
+
+BBVA_PACKAGE: Final = "com.bbva.nxt_peru"
+
+
+@pytest.mark.parametrize(("fixture", "minor"), [("spaced.txt", 10), ("compact.txt", 2500)])
+def test_yape_v2_reads_the_reported_message_and_drops_the_security_code(
+    fixture: str, minor: int
+) -> None:
+    parsed = _parsed(_parse(_fixture("yape", "v2", fixture)))
+
+    assert parsed == ParsedNotification(Provider.YAPE, "yape/v2", Money(minor, "PEN"), None)
+
+
+@pytest.mark.parametrize("payer", ["María de los Ángeles Qui*", "ANA PEREZ", "José O'Brien-Ruiz"])
+def test_yape_v2_accepts_plausible_payer_names(payer: str) -> None:
+    text = f"{payer} te envió un pago por S/ 1. El cód. de seguridad es: 000"
+
+    assert _parsed(_parse(text)).money == Money(100, "PEN")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "No es cierto que Persona Eje* te envió un pago por S/ 1. El cód. de seguridad es: 000",
+        "Persona Eje* te envió un pago por S/ 1. El cód. de seguridad es: 0000",
+        "Persona Eje* te envió un pago por S/ 1. El cód. de seguridad es: 000 Saldo S/ 9",
+        "Persona 25 te envió un pago por S/ 1. El cód. de seguridad es: 000",
+        "Yapeaste S/ 1 a Persona Eje*. El cód. de seguridad es: 000",
+        "Sensitive notification content hidden",
+    ],
+)
+def test_yape_v2_rejects_anything_beyond_the_reported_message(text: str) -> None:
+    assert _rejected(_parse(text)).reason is ParseRejectionReason.UNKNOWN_FORMAT
+
+
+@pytest.mark.parametrize("amount", ["1.000", "1,250.50", "0"])
+def test_reported_formats_never_guess_an_amount(amount: str) -> None:
+    yape = _parse(f"Persona Eje* te envió un pago por S/ {amount}. El cód. de seguridad es: 000")
+    plin = _parse(
+        f"PERSONA EJEMPLO te plineó S/{amount} .", source=BBVA_PACKAGE, source_name="BBVA"
+    )
+
+    assert _rejected(yape).reason is ParseRejectionReason.MALFORMED_AMOUNT
+    assert _rejected(plin).reason is ParseRejectionReason.MALFORMED_AMOUNT
+
+
+@pytest.mark.parametrize("source_name", ["BBVA", "BBVA Perú"])
+def test_plin_bbva_v1_reads_the_reported_message(source_name: str) -> None:
+    text = _fixture("plin", "bbva-v1", "received.txt")
+    parsed = _parsed(_parse(text, source=BBVA_PACKAGE, source_name=source_name))
+
+    assert parsed == ParsedNotification(Provider.PLIN, "plin/bbva/v1", Money(1680, "PEN"), None)
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        (YAPE_PACKAGE, "PERSONA EJEMPLO te plineó S/16.80 ."),
+        (BBVA_PACKAGE, "Plineaste S/16.80 a PERSONA EJEMPLO ."),
+        (BBVA_PACKAGE, "Hoy PERSONA EJEMPLO no te plineó S/16.80 ."),
+        (BBVA_PACKAGE, "Persona Eje* te envió un pago por S/ 1. El cód. de seguridad es: 000"),
+    ],
+)
+def test_plin_bbva_v1_stays_inside_its_emitter_and_message(source: str, text: str) -> None:
+    source_name = YAPE_SOURCE_NAME if source == YAPE_PACKAGE else "BBVA"
+    result = _parse(text, source=source, source_name=source_name)
+
+    assert _rejected(result).reason is ParseRejectionReason.UNKNOWN_FORMAT
 
 
 # --- explicit rejections ------------------------------------------------------

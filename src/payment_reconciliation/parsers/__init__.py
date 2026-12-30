@@ -8,9 +8,8 @@ they are not evidence of a payment.
 
 Plin is an interoperable payment channel embedded in several banking
 applications, not one universal application with one format. A Plin grammar is
-therefore always banker/emitter specific; v0.1 registers no verified Plin
-format, so every Plin delivery is rejected as an unknown emitter until one is
-documented and tested. The registry seam supports such a format per emitter.
+therefore always banker/emitter specific. Only the message reported for the BBVA
+application is registered; Plin from any other bank is an unknown emitter.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ from __future__ import annotations
 from typing import Final
 
 from .registry import FormatVersion, ParserRegistry
+from .reported import PLIN_BBVA_FORMATS, YAPE_V2_FORMAT
 from .results import (
     ParseRejection,
     ParseRejectionReason,
@@ -32,14 +32,16 @@ from .yape import (
     parse_yape_v1,
 )
 
-DEFAULT_REGISTRY: Final = ParserRegistry((YAPE_FORMAT,))
+DEFAULT_REGISTRY: Final = ParserRegistry((YAPE_V2_FORMAT, YAPE_FORMAT, *PLIN_BBVA_FORMATS))
 
 __all__ = [
     "DEFAULT_REGISTRY",
+    "PLIN_BBVA_FORMATS",
     "YAPE_FORMAT",
     "YAPE_PACKAGE",
     "YAPE_PARSER_VERSION",
     "YAPE_SOURCE_NAME",
+    "YAPE_V2_FORMAT",
     "FormatVersion",
     "ParseRejection",
     "ParseRejectionReason",

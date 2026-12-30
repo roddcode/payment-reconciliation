@@ -31,7 +31,7 @@ after printing the results.
 - `src/payment_reconciliation/cli.py`: Typer CLI with `demo`, `serve`, `import-csv`, `reconcile`, and `export`.
 - `src/payment_reconciliation/api/`: FastAPI webhook, dashboard JSON endpoints, and server-rendered HTML dashboard.
 - `src/payment_reconciliation/domain/`: money policy, UTC timestamps, identities, and evidence models.
-- `src/payment_reconciliation/parsers/`: versioned parser registry; synthetic `yape/v1` only, with explicit unknown-format rejection.
+- `src/payment_reconciliation/parsers/`: versioned parser registry with the synthetic `yape/v1` and the reported, unverified `yape/v2` and `plin/bbva/v1`; anything else is rejected explicitly.
 - `src/payment_reconciliation/storage/`: locked schema constant, WAL connections, transactional writes, and reads.
 - `src/payment_reconciliation/ingestion/`: strict webhook envelope, canonical payload hash, and atomic CSV statement import.
 - `src/payment_reconciliation/reconciliation/`: six-phase classifier, atomic outcome replacement, and the only adapter over `_tieout`.

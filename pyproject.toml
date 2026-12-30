@@ -20,6 +20,7 @@ keywords = ["reconciliation", "payments", "notifications", "sqlite", "fastapi"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Programming Language :: Python :: 3.12",
+  "Typing :: Typed",
 ]
 dependencies = [
   # The matching engine is vendored source (`src/payment_reconciliation/_tieout/`),

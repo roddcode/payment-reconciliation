@@ -21,9 +21,10 @@ and six-phase classifier at `src/payment_reconciliation/reconciliation/`, and
 the Typer CLI at `src/payment_reconciliation/cli.py`. This document makes no
 claim about live physical Android device compatibility, which remains pending.
 
-The only implemented notification grammar is the synthetic `yape/v1` shape
-documented in [§5.6](#56-versioned-parser-rules-v1). No Plin emitter format is
-registered because none has been verified, so unsupported emitters are rejected
+Three notification grammars are implemented, all documented in
+[§5.6](#56-versioned-parser-rules-v1): the synthetic `yape/v1` shape, and the
+`yape/v2` and `plin/bbva/v1` messages that other public projects report. None has
+been verified on a device by this project. Unsupported emitters are rejected
 explicitly instead of being guessed from a display label or an amount.
 
 ## Quick path
@@ -305,13 +306,11 @@ The **payment channel** and the **emitter application** are different things.
 the wire package. The emitter is never the provider and is never persisted.
 Plin is an interoperable payment channel embedded in several banking
 applications, not one universal app with one format, so a Plin grammar is always
-bank/emitter specific. v0.1 registers no verified Plin emitter format: the parser
-registry classifies every Plin emitter as unsupported, and ingestion will record
-that as `UNKNOWN_PROVIDER_FORMAT` once it lands, never as money. The registry
-seam accepts such a format per allowlisted emitter.
+bank/emitter specific. Only the BBVA application is registered; ingestion records
+Plin from any other bank as `UNKNOWN_PROVIDER_FORMAT`, never as money.
 
-One synthetic format is registered. It is this project's own grammar, not a copy
-of a third-party parser, and it claims no real-device compatibility.
+The grammars are this project's own, not copies of third-party parsers, and they
+claim no real-device compatibility. The first one is synthetic:
 
 | Field | Rule |
 | --- | --- |
@@ -349,8 +348,24 @@ hashed; a missing, empty, or whitespace-only reference is `NULL` and is never
 hashed. No other line, label, order, or amount shape is guessed at. A parser
 returns a typed success or a typed rejection carrying a closed reason identifier
 (`unknown_emitter`, `unknown_format`, `malformed_amount`) and no notification
-content, and the ingestion slice will record such a rejection as
-`UNKNOWN_PROVIDER_FORMAT`.
+content, and ingestion records such a rejection as `UNKNOWN_PROVIDER_FORMAT`.
+
+The other two follow messages reported by unrelated public projects, listed in
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md):
+
+| Field | `yape/v2` | `plin/bbva/v1` |
+| --- | --- | --- |
+| Emitter package | `com.bcp.innovacxion.yapeapp` | `com.bbva.nxt_peru` |
+| Display hint | `Yape` | `BBVA` or `BBVA Perú` (the installed label is unverified) |
+| Text | `<payer> te envió un pago por S/ <amount>. El cód. de seguridad es: <3 digits>` | `<payer> te plineó S/<amount> .` |
+| Payer | capitalized words with the particles `de`, `del`, `la`, `las`, `lo`, `los`, `y`, and an optional final `*`; never captured | the same |
+| Amount | as in `yape/v1`; the space after `S/` is optional and a grouping comma is a malformed amount | the same |
+| Reference | none in the message, always `NULL` | none in the message, always `NULL` |
+
+The security code is required to recognize `yape/v2` and is then discarded. A
+thousand possible values cannot identify a payment. Because neither message has a
+reference, these observations can be ambiguous or unmatched but never
+`UNAMBIGUOUS_MATCH`.
 
 ## 6. CSV statement import contract
 
@@ -823,7 +838,7 @@ Reading the table:
 | --- | --- |
 | `import payment_reconciliation` | available now; exposes `__version__` |
 | `payment_reconciliation.domain` | available now; money policy, UTC instants with a separate observed date, the four typed identities, and two independent evidence models |
-| `payment_reconciliation.parsers` | available now; emitter-scoped versioned registry with the synthetic `yape/v1` grammar and explicit rejections; no Plin format is registered |
+| `payment_reconciliation.parsers` | available now; emitter-scoped versioned registry with the `yape/v1`, `yape/v2` and `plin/bbva/v1` grammars and explicit rejections |
 | `payment_reconciliation.storage` | available now; the locked schema as package source, WAL connections with the locked pragmas, one `BEGIN IMMEDIATE` per write, idempotent delivery and statement writes, deterministic reads |
 | `payment_reconciliation.ingestion` | available now; strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, and the atomic CSV statement importer |
 | `payment_reconciliation.reconciliation` | available now; private `_tieout` adapter (`tieout_adapter.py`), six-phase cohort classifier, normative S1–S8 outcomes, and atomic SQLite replacement |
@@ -946,7 +961,7 @@ Required response for the collector to consider the delivery delivered:
 | Scaffold, SPEC, attribution, CI | `pyproject.toml`, `uv.lock`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/workflows/ci.yml`, `docs/SPEC.md` | present |
 | Vendored matching engine (money, records, rules, matching, subset search, results, reports) | `src/payment_reconciliation/_tieout/` | present |
 | Domain (money, timestamps, evidence models) | `src/payment_reconciliation/domain/` | present: exact PEN minor units, UTC instants with a separate observed date, four typed identities, two independent evidence models |
-| Parsers (versioned Yape/Plin, explicit unknown-format rejection) | `src/payment_reconciliation/parsers/` | present for the synthetic `yape/v1` grammar; no verified Plin emitter format in v0.1, so Plin is rejected explicitly at the registry seam |
+| Parsers (versioned Yape/Plin, explicit unknown-format rejection) | `src/payment_reconciliation/parsers/` | present for the synthetic `yape/v1` grammar and the reported `yape/v2` and `plin/bbva/v1` messages; Plin from any other bank is rejected explicitly |
 | Storage (schema, transactions, idempotency, counters) | `src/payment_reconciliation/storage/` | present: locked schema constant, WAL and per-connection pragmas, one `BEGIN IMMEDIATE` per write, counters in the same transaction as evidence |
 | Ingestion (webhook, CSV importer, sanitized errors) | `src/payment_reconciliation/ingestion/` | present: strict two-tier envelope, canonical payload hash, redacted ingestion exceptions, idempotent CSV importer |
 | Reconciliation (adapter, cohort phases, classifier) | `src/payment_reconciliation/reconciliation/` | present: private `_tieout` adapter, six-phase cohort classifier, four-way outcomes, and atomic SQLite persistence |
@@ -1007,7 +1022,7 @@ webhook-idempotency-demo pattern and repeat-delivery test baseline. No external
 - [ ] Parser selection requires an allowlisted emitter package, its validated display hint, and a matching versioned grammar; a display label, `title`, `sender`, `channel_id`, or an amount alone selects nothing.
 - [ ] The synthetic `yape/v1` grammar accepts the documented shape including one optional terminal full stop, and rejects excessive precision without rounding.
 - [ ] A Yape security code is discarded and never used as a reference; two events that share it share no reference digest.
-- [ ] Plin is a channel with per-emitter formats; v0.1 registers none and rejects unsupported emitters explicitly.
+- [ ] Plin is a channel with per-emitter formats; v0.1 registers only BBVA and rejects unsupported emitters explicitly.
 - [ ] Dates reach the vendored engine as explicit real dates (`booked_on`, `observed_on`); instants stay app-owned.
 - [ ] Every `400`/`401`/`413`/`422` writes nothing, and a replay moves telemetry only.
 - [ ] Re-importing exact statement bytes inserts no rows, two identical rows stay two transactions, and one bad row rejects the whole file.
