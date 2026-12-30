@@ -1,0 +1,131 @@
+"""``import-yape-report``: the spreadsheet Yape emails to the account owner.
+
+The column names, movement types and date layout come from public copies of real
+reports. Every row here is invented.
+"""
+
+from __future__ import annotations
+
+import io
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from openpyxl import Workbook
+from typer.testing import CliRunner
+
+from payment_reconciliation.cli import app as cli_app
+from payment_reconciliation.domain import Provider
+from payment_reconciliation.storage import (
+    Database,
+    read_scoped_transactions,
+    read_statements,
+    read_transactions,
+)
+
+RUNNER = CliRunner()
+# Excel date cells have no time zone.
+NAIVE_CELL = datetime(2026, 5, 13, 9, 5, 1)  # noqa: DTZ001
+HEADER: list[object] = [
+    "Tipo de Transacción", "Origen", "Destino", "Monto", "Mensaje", "Fecha de operación"
+]
+ROWS: list[list[object]] = [
+    ["TE PAGÓ", "Persona Uno", "Mi Tienda", 25.1, "gracias", "14/05/2026 20:32:07"],
+    ["PAGASTE", "Mi Tienda", "Persona Dos", 9.5, None, "14/05/2026 11:00:00"],
+    ["GIRASTE", "Mi Tienda", "Agente", 100, None, "14/05/2026 10:00:00"],
+    ["TE PAGÓ", "Persona Tres", "Mi Tienda", "8.00", None, NAIVE_CELL],
+]
+
+
+def _report(tmp_path: Path, rows: list[list[object]], *, title: str = "Reporte") -> Path:
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.append([title])
+    sheet.append([])
+    for row in rows:
+        sheet.append(row)
+    path = tmp_path / "ReporteTransacciones+51900000000.xlsx"
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    path.write_bytes(buffer.getvalue())
+    return path
+
+
+def _import(path: Path, db: Path) -> tuple[int, str]:
+    result = RUNNER.invoke(cli_app, ["import-yape-report", str(path), "--db", str(db)])
+    return result.exit_code, " ".join(result.output.split())
+
+
+def test_only_received_payments_are_imported_with_their_instant_in_utc(tmp_path: Path) -> None:
+    db = tmp_path / "lab.sqlite3"
+    code, output = _import(_report(tmp_path, [HEADER, *ROWS]), db)
+
+    assert code == 0
+    assert "2 row(s) — imported" in output
+    assert "Skipped 2 payment(s) you sent or withdrew." in output
+    stored = sorted(read_transactions(Database(db)), key=lambda item: item.row_number)
+    assert [(item.money.amount_minor, item.source_timestamp) for item in stored] == [
+        (2510, datetime(2026, 5, 15, 1, 32, 7, tzinfo=UTC)),
+        (800, datetime(2026, 5, 13, 14, 5, 1, tzinfo=UTC)),
+    ]
+    # Notifications are dated in UTC, so the evening payment belongs to the next day.
+    assert [item.booked_on for item in stored] == [date(2026, 5, 15), date(2026, 5, 13)]
+    assert all(item.reference_sha256 is None for item in stored)
+    assert {scope for _, scope in read_scoped_transactions(Database(db))} == {Provider.YAPE}
+
+
+def test_people_messages_and_the_phone_number_are_never_stored(tmp_path: Path) -> None:
+    db = tmp_path / "lab.sqlite3"
+    _import(_report(tmp_path, [HEADER, *ROWS]), db)
+
+    assert [item.filename for item in read_statements(Database(db))] == ["yape-report.xlsx"]
+    with Database(db).connection() as connection:
+        dump = "\n".join(connection.iterdump())
+    for private in ("51900000000", "Persona", "Mi Tienda", "gracias"):
+        assert private not in dump
+
+
+def test_downloading_the_same_period_again_adds_nothing(tmp_path: Path) -> None:
+    db = tmp_path / "lab.sqlite3"
+    _import(_report(tmp_path, [HEADER, *ROWS]), db)
+    code, output = _import(_report(tmp_path, [HEADER, *ROWS], title="Other file bytes"), db)
+
+    assert code == 0
+    assert "2 row(s) — replayed (no-op)" in output
+    assert len(read_transactions(Database(db))) == 2
+
+
+def test_an_unexpected_report_is_rejected_whole_without_creating_a_database(
+    tmp_path: Path,
+) -> None:
+    unknown_type: list[list[object]] = [
+        HEADER, ROWS[0], ["DEVOLUCIÓN", "a", "b", 1, None, "14/05/2026 11:00:00"]
+    ]
+    month_first: list[list[object]] = [
+        HEADER, ["TE PAGÓ", "a", "b", 1, None, "05/14/2026 11:00:00"]
+    ]
+    sub_cent: list[list[object]] = [
+        HEADER, ["TE PAGÓ", "a", "b", 1.005, None, "14/05/2026 11:00:00"]
+    ]
+    cases = {
+        "yape_report_type row 5": _report(tmp_path, unknown_type).read_bytes(),
+        "yape_report_header": _report(tmp_path, [HEADER[:-1], ROWS[0]]).read_bytes(),
+        "yape_report_date row 4": _report(tmp_path, month_first).read_bytes(),
+        "yape_report_amount row 4": _report(tmp_path, sub_cent).read_bytes(),
+        "yape_report_unreadable": b"not a spreadsheet",
+    }
+    for index, (reason, raw_bytes) in enumerate(cases.items()):
+        path = tmp_path / "report.xlsx"
+        path.write_bytes(raw_bytes)
+        db = tmp_path / f"case-{index}.sqlite3"
+        code, output = _import(path, db)
+
+        assert (code, output) == (1, f"Import rejected: {reason}")
+        assert not db.exists()
+
+
+def test_a_missing_report_is_a_usage_error(tmp_path: Path) -> None:
+    code, output = _import(tmp_path / "missing.xlsx", tmp_path / "lab.sqlite3")
+
+    assert code == 2
+    assert "File not found:" in output

@@ -144,6 +144,9 @@ uv run payment-reconciliation serve --db payments.sqlite3
 # 2. Importa el estado de cuenta
 uv run payment-reconciliation import-csv fixtures/statements/v1/may-2026.csv --db payments.sqlite3
 
+# O importa la hoja de cálculo que Yape te envía por correo
+uv run payment-reconciliation import-yape-report ReporteTransacciones.xlsx --db payments.sqlite3
+
 # 3. Concilia, opcionalmente por proveedor o rango de fechas
 uv run payment-reconciliation reconcile --db payments.sqlite3 --provider yape --date-from 2026-05-01 --date-to 2026-05-31
 
@@ -157,6 +160,9 @@ En PowerShell, define el token con `$env:PAYRECON_WEBHOOK_TOKEN = "reemplaza-con
   notificaciones al webhook.
 - Un estado de cuenta pertenece a un proveedor: nómbralo en todas las filas o déjalo vacío en todas.
   Un archivo que mezcla ambas cosas se rechaza.
+- `import-yape-report` conserva solo los pagos que recibiste. No guarda nombres, mensajes ni tu número
+  de teléfono. Importa períodos que no se superpongan: el mismo pago en dos reportes distintos cuenta
+  dos veces.
 - `reconcile` con un filtro reemplaza solo los resultados que están completamente adentro. Un
   resultado que cruza el límite queda como estaba, aunque evidencia nueva lo contradiga, y el comando
   te lo avisa. Sin filtros, revisa todos los resultados.

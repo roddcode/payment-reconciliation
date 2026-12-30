@@ -26,6 +26,7 @@ dependencies = [
   # The matching engine is vendored source (`src/payment_reconciliation/_tieout/`),
   # not an installed distribution: `tieout` is deliberately absent here.
   "fastapi>=0.115,<1",
+  "openpyxl>=3.1.5,<4",
   "pydantic>=2.9,<3",
   "rich>=13.9,<15",
   "typer>=0.12.3,<1",
@@ -43,6 +44,7 @@ dev = [
   "mypy>=1.13,<2",
   "pytest>=8.3,<9",
   "ruff>=0.7,<1",
+  "types-openpyxl>=3.1.5,<4",
 ]
 
 [tool.hatch.build.targets.wheel]

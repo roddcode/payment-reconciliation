@@ -24,8 +24,10 @@ This document states explicitly what v0.1 **does not do** and what has **not yet
 - **Three message formats only:** Any other wording is rejected explicitly as
   `UNKNOWN_PROVIDER_FORMAT` until it is registered as a new parser version. Plin is sent by each
   bank's own app, and only the BBVA message is registered.
-- **No import of the Yape report:** Yape emails a `ReporteTransacciones` spreadsheet. We could not
-  verify all of its columns, so the statement must be converted to the documented CSV first.
+- **The Yape report format is unofficial:** Yape publishes no specification. `import-yape-report`
+  follows the columns seen in public copies from 2024 and 2025, assumes Peruvian time, and rejects any
+  other layout. The report has no operation number. Two reports whose periods overlap repeat their
+  common payments, because statement rows are never deduplicated by content.
 - **PEN only at domain boundary:** `Money` enforces `PEN` (integer minor units, strictly positive,
   no rounding) in v0.1. There is no currency conversion.
 

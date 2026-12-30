@@ -19,6 +19,7 @@ from .webhook import (
     canonical_payload_sha256,
     validate_envelope,
 )
+from .yape_report import YAPE_REPORT_FILENAME, YapeReport, convert_yape_report
 
 __all__ = [
     "MAX_WEBHOOK_BODY_BYTES",
@@ -26,8 +27,11 @@ __all__ = [
     "CsvStatementError",
     "EnvelopeError",
     "IngestResult",
+    "YAPE_REPORT_FILENAME",
     "WebhookIngestor",
+    "YapeReport",
     "canonical_payload_sha256",
+    "convert_yape_report",
     "import_statement",
     "validate_envelope",
 ]

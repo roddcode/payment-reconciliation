@@ -52,7 +52,7 @@ Do not treat these digests as anonymous or secret.
 Two fields are stored exactly as received:
 
 - `deliveries.source_event_id` stores the wire `event_id` unchanged (1..128 characters of `[A-Za-z0-9_.:-]`; `domain/ids.py`, `storage/database.py`).
-- `statements.filename` stores the CSV filename supplied to `import-csv` unchanged (up to 255 characters; `ingestion/csv_statement.py`, `storage/database.py`).
+- `statements.filename` stores the CSV filename supplied to `import-csv` unchanged (up to 255 characters; `ingestion/csv_statement.py`, `storage/database.py`). `import-yape-report` stores a fixed name instead, because Yape puts the owner's phone number in the file name.
 
 A sender must keep personal data out of `event_id` and CSV filenames. Other stored fields
 are listed in `docs/SPEC.md` §11; they include amounts, dates,

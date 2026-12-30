@@ -28,12 +28,12 @@ after printing the results.
 
 ## Module map
 
-- `src/payment_reconciliation/cli.py`: Typer CLI with `demo`, `serve`, `import-csv`, `reconcile`, and `export`.
+- `src/payment_reconciliation/cli.py`: Typer CLI with `demo`, `serve`, `import-csv`, `import-yape-report`, `reconcile`, and `export`.
 - `src/payment_reconciliation/api/`: FastAPI webhook, dashboard JSON endpoints, and server-rendered HTML dashboard.
 - `src/payment_reconciliation/domain/`: money policy, UTC timestamps, identities, and evidence models.
 - `src/payment_reconciliation/parsers/`: versioned parser registry with the synthetic `yape/v1` and the reported, unverified `yape/v2` and `plin/bbva/v1`; anything else is rejected explicitly.
 - `src/payment_reconciliation/storage/`: locked schema constant, WAL connections, transactional writes, and reads.
-- `src/payment_reconciliation/ingestion/`: strict webhook envelope, canonical payload hash, and atomic CSV statement import.
+- `src/payment_reconciliation/ingestion/`: strict webhook envelope, canonical payload hash, atomic CSV statement import, and the Yape report converter.
 - `src/payment_reconciliation/reconciliation/`: six-phase classifier, atomic outcome replacement, and the only adapter over `_tieout`.
 - `src/payment_reconciliation/_tieout/`: vendored tieout 0.1.0 source (Apache-2.0), private to the package.
 - `benchmarks/evidence_simulator.py`: payments with a known truth, damaged evidence, and the comparison published in both READMEs. Rerun it and update both tables when the engine or the simulator changes.

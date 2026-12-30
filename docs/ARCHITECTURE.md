@@ -15,7 +15,7 @@ flowchart LR
     Recon --> Adapter["tieout_adapter.py\n(Date-only boundary)"]
     Adapter --> Tieout["_tieout/\nVendored tieout 0.1.0"]
     SQLite --> API["api/\nLive HTML Dashboard + JSON API"]
-    SQLite --> CLI["cli.py\ndemo · serve · import-csv · reconcile · export"]
+    SQLite --> CLI["cli.py\ndemo · serve · import-csv · import-yape-report · reconcile · export"]
 ```
 
 ## Four distinct identities
